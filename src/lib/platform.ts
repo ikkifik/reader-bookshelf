@@ -1,0 +1,151 @@
+// Abstraction over file access: native (Tauri) or browser fallback.
+import { db } from './db'
+
+export const isTauri = '__TAURI_INTERNALS__' in window
+
+export const SUPPORTED_EXT = ['pdf', 'epub', 'mobi', 'azw3', 'azw', 'fb2', 'fbz', 'cbz']
+
+export interface PickedFile {
+  name: string
+  path?: string
+  size: number
+  file?: File // browser only
+}
+
+export function extOf(name: string) {
+  const lower = name.toLowerCase()
+  if (lower.endsWith('.fb2.zip')) return 'fbz'
+  return lower.split('.').pop() ?? ''
+}
+
+export const isSupported = (name: string) => SUPPORTED_EXT.includes(extOf(name))
+
+/** Ask the user for documents. */
+export async function pickFiles(): Promise<PickedFile[]> {
+  if (isTauri) {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const { stat } = await import('@tauri-apps/plugin-fs')
+    const res = await open({
+      multiple: true,
+      filters: [{ name: 'Documents', extensions: SUPPORTED_EXT }],
+    })
+    if (!res) return []
+    const paths = Array.isArray(res) ? res : [res]
+    return Promise.all(paths.map(async (path) => ({
+      path,
+      name: path.split(/[\\/]/).pop()!,
+      size: (await stat(path).catch(() => ({ size: 0 }))).size,
+    })))
+  }
+  return new Promise((resolve) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.multiple = true
+    input.accept = SUPPORTED_EXT.map((e) => '.' + e).join(',')
+    input.onchange = () =>
+      resolve([...(input.files ?? [])].map((file) => ({ name: file.name, size: file.size, file })))
+    input.click()
+  })
+}
+
+/** Ask for a folder and return every supported document inside it (recursive). */
+export async function pickFolder(): Promise<PickedFile[]> {
+  if (isTauri) {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const { readDir, stat } = await import('@tauri-apps/plugin-fs')
+    const { join } = await import('@tauri-apps/api/path')
+    const dir = await open({ directory: true })
+    if (!dir || Array.isArray(dir)) return []
+    const out: PickedFile[] = []
+    const walk = async (d: string, depth: number) => {
+      if (depth > 6) return
+      for (const entry of await readDir(d).catch(() => [])) {
+        if (entry.name.startsWith('.')) continue
+        const full = await join(d, entry.name)
+        if (entry.isDirectory) await walk(full, depth + 1)
+        else if (entry.isFile && isSupported(entry.name)) {
+          const size = (await stat(full).catch(() => ({ size: 0 }))).size
+          out.push({ name: entry.name, path: full, size })
+        }
+      }
+    }
+    await walk(dir, 0)
+    return out
+  }
+  return new Promise((resolve) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.webkitdirectory = true
+    input.onchange = () =>
+      resolve([...(input.files ?? [])].filter((f) => isSupported(f.name))
+        .map((file) => ({ name: file.name, size: file.size, file })))
+    input.click()
+  })
+}
+
+/** Load the bytes of a library book as a File object. */
+export async function loadBookFile(book: { id: string; path?: string; fileName: string }): Promise<File> {
+  if (isTauri && book.path) {
+    const { readFile } = await import('@tauri-apps/plugin-fs')
+    const bytes = await readFile(book.path)
+    return new File([bytes], book.fileName)
+  }
+  const blob = await db.getBlob('files', book.id)
+  if (!blob) throw new Error('File not found')
+  return new File([blob], book.fileName)
+}
+
+export async function fileExists(path: string) {
+  if (!isTauri) return true
+  const { exists } = await import('@tauri-apps/plugin-fs')
+  return exists(path).catch(() => false)
+}
+
+export async function revealInFolder(path: string) {
+  if (!isTauri) return
+  const { invoke } = await import('@tauri-apps/api/core')
+  await invoke('reveal_in_folder', { path }).catch(console.error)
+}
+
+// ---------- app-owned library folder (desktop) ----------
+
+/** Copy a document into the app's library folder; returns the new path. */
+export async function importToLibrary(src: string, id: string): Promise<string> {
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<string>('import_to_library', { src, id })
+}
+
+/** Delete a library copy. The backend refuses paths outside the library folder. */
+export async function removeFromLibrary(path: string) {
+  if (!isTauri) return
+  const { invoke } = await import('@tauri-apps/api/core')
+  await invoke('remove_from_library', { path }).catch(console.error)
+}
+
+export async function getLibraryDir(): Promise<string | null> {
+  if (!isTauri) return null
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<string>('get_library_dir').catch(() => null)
+}
+
+export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif']
+
+/** Ask the user for an image (used for custom thumbnails). */
+export async function pickImage(): Promise<Blob | null> {
+  if (isTauri) {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const { readFile } = await import('@tauri-apps/plugin-fs')
+    const path = await open({ multiple: false, filters: [{ name: 'Images', extensions: IMAGE_EXT }] })
+    if (!path || Array.isArray(path)) return null
+    const ext = extOf(path)
+    const type = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`
+    return new Blob([await readFile(path)], { type })
+  }
+  return new Promise((resolve) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = 'image/*'
+    input.onchange = () => resolve(input.files?.[0] ?? null)
+    input.click()
+  })
+}

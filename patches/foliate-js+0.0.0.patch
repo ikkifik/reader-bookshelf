@@ -1,0 +1,12 @@
+diff --git a/node_modules/foliate-js/paginator.js b/node_modules/foliate-js/paginator.js
+index 7980c20..88810c9 100644
+--- a/node_modules/foliate-js/paginator.js
++++ b/node_modules/foliate-js/paginator.js
+@@ -360,6 +360,7 @@ class View {
+         }
+     }
+     expand() {
++        if (!this.document?.documentElement) return
+         const { documentElement } = this.document
+         if (this.#column) {
+             const side = this.#vertical ? 'height' : 'width'
