@@ -1,59 +1,68 @@
-/* Soft, low-contrast palettes tuned for long reading sessions. */
+/* Warm, low-glare palettes for long reading: pastel paper white, soft ink
+   black and a honey-amber accent. --accent is for fills (buttons, ticks,
+   progress) with --on-accent text on top; --accent-ink is the accent as text
+   or icon color on the page background (checked for >= 4.5:1 contrast). */
 :root,
 [data-theme='light'] {
-  --bg: #f5f3ee;
-  --surface: #fbfaf7;
-  --sidebar: #eeebe4;
-  --hover: #e6e2d9;
-  --active: #dfe6df;
-  --border: #e0dbd0;
-  --text: #3d3c38;
-  --muted: #85817a;
-  --accent: #5f7f6a;
-  --accent-soft: #dde7df;
-  --danger: #b5615a;
-  --shadow: 0 1px 3px rgb(60 50 30 / 0.08), 0 6px 20px rgb(60 50 30 / 0.07);
+  --bg: #faf6ee;
+  --surface: #fffcf6;
+  --sidebar: #f3ecdf;
+  --hover: #eee5d4;
+  --active: #fbe8c3;
+  --border: #e8dfcc;
+  --text: #262420;
+  --muted: #857d70;
+  --accent: #f2a93b;
+  --accent-ink: #9f5806;
+  --accent-soft: #fdefd2;
+  --on-accent: #23201b;
+  --danger: #c0564b;
+  --shadow: 0 1px 3px rgb(60 45 20 / 0.08), 0 6px 20px rgb(60 45 20 / 0.07);
   --page-bg: #ffffff;
-  --reader-bg: #e9e6df;
-  --reader-text: #34332f;
+  --reader-bg: #ece6da;
+  --reader-text: #2a2824;
   color-scheme: light;
 }
 
 [data-theme='sepia'] {
-  --bg: #f1e7d3;
-  --surface: #f7efdf;
-  --sidebar: #eadfc8;
-  --hover: #e1d4b9;
-  --active: #ddd6bd;
-  --border: #dccfb3;
-  --text: #4a3f2e;
-  --muted: #8b7c63;
-  --accent: #8a6d3b;
-  --accent-soft: #e6d8b8;
+  --bg: #f3e8d2;
+  --surface: #f8efdd;
+  --sidebar: #ecdfc5;
+  --hover: #e4d4b5;
+  --active: #f0d6a4;
+  --border: #dccdae;
+  --text: #3e3325;
+  --muted: #83735a;
+  --accent: #e8952e;
+  --accent-ink: #965409;
+  --accent-soft: #f2dcb0;
+  --on-accent: #2a2015;
   --danger: #a65a46;
   --shadow: 0 1px 3px rgb(80 60 20 / 0.1), 0 6px 20px rgb(80 60 20 / 0.08);
   --page-bg: #f8f0de;
   --reader-bg: #e7dbc2;
-  --reader-text: #4a3f2e;
+  --reader-text: #45392a;
   color-scheme: light;
 }
 
 [data-theme='dark'] {
-  --bg: #23252a;
-  --surface: #2a2d33;
-  --sidebar: #1f2125;
-  --hover: #33363d;
-  --active: #34403a;
-  --border: #383b42;
-  --text: #d4d1ca;
-  --muted: #8e8b85;
-  --accent: #8fb39a;
-  --accent-soft: #34403a;
-  --danger: #d08a82;
-  --shadow: 0 1px 3px rgb(0 0 0 / 0.3), 0 6px 20px rgb(0 0 0 / 0.3);
-  --page-bg: #2b2d31;
-  --reader-bg: #1c1e22;
-  --reader-text: #cfccc4;
+  --bg: #1a1917;
+  --surface: #23211e;
+  --sidebar: #141311;
+  --hover: #2d2a26;
+  --active: #3a2e1c;
+  --border: #33302b;
+  --text: #ede6d8;
+  --muted: #9b9388;
+  --accent: #f4b350;
+  --accent-ink: #f6bd62;
+  --accent-soft: #3a2e1c;
+  --on-accent: #1a1917;
+  --danger: #e08a7e;
+  --shadow: 0 1px 3px rgb(0 0 0 / 0.35), 0 6px 20px rgb(0 0 0 / 0.35);
+  --page-bg: #24221f;
+  --reader-bg: #121110;
+  --reader-text: #e4ddd0;
   color-scheme: dark;
 }
 
@@ -73,6 +82,7 @@ body {
   user-select: none;
   -webkit-user-select: none;
   cursor: default;
+  -webkit-tap-highlight-color: transparent; /* no blue flash on Android taps */
 }
 
 button {
@@ -111,8 +121,7 @@ input:focus, textarea:focus, select:focus {
   color: var(--muted);
   transition: background 0.12s, color 0.12s;
 }
-.icon-btn:hover { background: var(--hover); color: var(--text); }
-.icon-btn.on { background: var(--accent-soft); color: var(--accent); }
+.icon-btn.on { background: var(--accent-soft); color: var(--accent-ink); }
 .icon-btn:disabled { opacity: 0.4; pointer-events: none; }
 
 .btn {
@@ -123,12 +132,10 @@ input:focus, textarea:focus, select:focus {
   padding: 0 12px;
   border-radius: 8px;
   background: var(--accent);
-  color: #fff;
-  font-weight: 500;
+  color: var(--on-accent);
+  font-weight: 600;
 }
-.btn:hover { filter: brightness(1.06); }
 .btn.ghost { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
-.btn.ghost:hover { background: var(--hover); }
 
 .seg {
   display: inline-flex;
@@ -168,10 +175,46 @@ input:focus, textarea:focus, select:focus {
   text-align: left;
   white-space: nowrap;
 }
-.menu-item:hover { background: var(--hover); }
 .menu-item.danger { color: var(--danger); }
 .menu-sep { height: 1px; background: var(--border); margin: 4px 2px; }
 .menu-label { font-size: 11px; color: var(--muted); padding: 4px 9px 2px; text-transform: uppercase; letter-spacing: 0.04em; }
+
+/* Hover styles only where there is a real hover; on touch they would stick after a tap. */
+@media (hover: hover) {
+  .icon-btn:hover { background: var(--hover); color: var(--text); }
+  .btn:hover { filter: brightness(1.06); }
+  .btn.ghost:hover { background: var(--hover); }
+  .menu-item:hover { background: var(--hover); }
+}
+.icon-btn:active, .menu-item:active, .btn.ghost:active { background: var(--hover); }
+.btn:active { filter: brightness(0.95); }
+
+/* Touch screens: finger-sized targets (about 44px), slightly larger text and icons. */
+@media (pointer: coarse) {
+  body { font-size: 15px; }
+  .icon-btn { height: 42px; min-width: 42px; padding: 0 9px; border-radius: 10px; }
+  .icon-btn > svg { width: 21px; height: 21px; }
+  .btn { height: 42px; padding: 0 16px; border-radius: 10px; }
+  .btn > svg { width: 19px; height: 19px; }
+  .seg { border-radius: 10px; padding: 3px; }
+  .seg button { height: 36px; min-width: 40px; border-radius: 8px; }
+  .seg button > svg { width: 19px; height: 19px; }
+  input, select, textarea { font-size: 16px; min-height: 40px; border-radius: 9px; }
+  input[type='range'] { min-height: 0; }
+  .menu-item { padding: 11px 12px; gap: 12px; }
+  .menu-item > svg { width: 19px; height: 19px; }
+  .popover { border-radius: 14px; }
+}
+
+/* Phones: menus become a bottom sheet (see ContextMenu.svelte). */
+.popover.sheet {
+  left: 0 !important; right: 0; top: auto !important; bottom: 0;
+  max-height: 75vh; overflow-y: auto; overscroll-behavior: contain;
+  border-radius: 16px 16px 0 0; border-bottom: none;
+  padding: 6px 8px 14px;
+  animation: sheet-in 0.18s ease-out;
+}
+@keyframes sheet-in { from { transform: translateY(40px); opacity: 0.4; } }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb {

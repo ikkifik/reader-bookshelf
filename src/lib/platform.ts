@@ -3,6 +3,20 @@ import { db } from './db'
 
 export const isTauri = '__TAURI_INTERNALS__' in window
 
+/**
+ * Tauri on Android. The native picker returns `content://` URIs without file
+ * names, so Android picks files with the webview's file input (like the
+ * browser build) and keeps the bytes in IndexedDB. No folders, no drag-drop,
+ * no file manager.
+ */
+export const isAndroid = isTauri && /Android/i.test(navigator.userAgent)
+
+/** Tauri on Windows, macOS or Linux: real paths and the app's library folder. */
+export const isDesktop = isTauri && !isAndroid
+
+/** The main input is a finger (phones, tablets): no hover, no drag-and-drop of books. */
+export const isTouchUI = matchMedia('(pointer: coarse)').matches
+
 export const SUPPORTED_EXT = ['pdf', 'epub', 'mobi', 'azw3', 'azw', 'fb2', 'fbz', 'cbz']
 
 export interface PickedFile {
@@ -22,7 +36,7 @@ export const isSupported = (name: string) => SUPPORTED_EXT.includes(extOf(name))
 
 /** Ask the user for documents. */
 export async function pickFiles(): Promise<PickedFile[]> {
-  if (isTauri) {
+  if (isDesktop) {
     const { open } = await import('@tauri-apps/plugin-dialog')
     const { stat } = await import('@tauri-apps/plugin-fs')
     const res = await open({
@@ -41,7 +55,10 @@ export async function pickFiles(): Promise<PickedFile[]> {
     const input = document.createElement('input')
     input.type = 'file'
     input.multiple = true
-    input.accept = SUPPORTED_EXT.map((e) => '.' + e).join(',')
+    // Android maps extensions to MIME types and greys out ones it doesn't
+    // know (azw3, fb2, ...), so it shows every file; the importer rejects
+    // unsupported ones.
+    if (!isAndroid) input.accept = SUPPORTED_EXT.map((e) => '.' + e).join(',')
     input.onchange = () =>
       resolve([...(input.files ?? [])].map((file) => ({ name: file.name, size: file.size, file })))
     input.click()
@@ -50,7 +67,7 @@ export async function pickFiles(): Promise<PickedFile[]> {
 
 /** Ask for a folder and return every supported document inside it (recursive). */
 export async function pickFolder(): Promise<PickedFile[]> {
-  if (isTauri) {
+  if (isDesktop) {
     const { open } = await import('@tauri-apps/plugin-dialog')
     const { readDir, stat } = await import('@tauri-apps/plugin-fs')
     const { join } = await import('@tauri-apps/api/path')
@@ -102,7 +119,7 @@ export async function fileExists(path: string) {
 }
 
 export async function revealInFolder(path: string) {
-  if (!isTauri) return
+  if (!isDesktop) return
   const { invoke } = await import('@tauri-apps/api/core')
   await invoke('reveal_in_folder', { path }).catch(console.error)
 }
@@ -123,7 +140,7 @@ export async function removeFromLibrary(path: string) {
 }
 
 export async function getLibraryDir(): Promise<string | null> {
-  if (!isTauri) return null
+  if (!isDesktop) return null
   const { invoke } = await import('@tauri-apps/api/core')
   return invoke<string>('get_library_dir').catch(() => null)
 }
@@ -132,7 +149,7 @@ export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif']
 
 /** Ask the user for an image (used for custom thumbnails). */
 export async function pickImage(): Promise<Blob | null> {
-  if (isTauri) {
+  if (isDesktop) {
     const { open } = await import('@tauri-apps/plugin-dialog')
     const { readFile } = await import('@tauri-apps/plugin-fs')
     const path = await open({ multiple: false, filters: [{ name: 'Images', extensions: IMAGE_EXT }] })

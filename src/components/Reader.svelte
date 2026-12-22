@@ -4,7 +4,8 @@
   import { db, uid, type Annotation, type Book, type InkAnchor } from '../lib/db'
   import { MARKER_WIDTHS, PEN_COLORS, PEN_WIDTHS, type Tool } from '../lib/ink'
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte'
-  import { loadBookFile } from '../lib/platform'
+  import { isTouchUI, loadBookFile } from '../lib/platform'
+  import { onBack } from '../lib/back'
   import type { OutlineItem } from '../lib/pdf'
   import type { ReadyInfo, RelocateInfo, SelectionInfo } from '../lib/viewer'
   import Icon from './Icon.svelte'
@@ -26,6 +27,23 @@
   type Tab = 'outline' | 'pages' | 'bookmarks' | 'highlights'
   let tab = $state<Tab>(isPdf ? 'pages' : 'outline')
   let tool = $state<Tool>('select')
+  // Narrow screens (phones, portrait tablets): the sidebar floats over the
+  // page instead of squeezing it, and starts closed.
+  const narrowMq = matchMedia('(max-width: 900px)')
+  let narrow = $state(narrowMq.matches)
+  let overlayOpen = $state(false)
+  const sideOpen = $derived(narrow ? overlayOpen : s.sidebarOpen)
+  function toggleSide() {
+    if (narrow) overlayOpen = !overlayOpen
+    else s.sidebarOpen = !s.sidebarOpen
+  }
+  /** Jump somewhere from the sidebar; on narrow screens get the drawer out of the way. */
+  function pick(go: () => void) {
+    go()
+    if (narrow) overlayOpen = false
+  }
+  /** Narrow toolbars keep the drawing tools behind one button. */
+  let showTools = $state(false)
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null)
   let toast = $state<string | null>(null)
   function flash(msg: string) { toast = msg; setTimeout(() => (toast = null), 1800) }
@@ -64,10 +82,10 @@
 
   const readerTheme = $derived(
     s.theme === 'dark'
-      ? { bg: '#25272b', fg: '#cfccc4', link: '#8fb3c9', dark: true }
+      ? { bg: '#24221f', fg: '#e4ddd0', link: '#f6bd62', dark: true }
       : s.theme === 'sepia'
-        ? { bg: '#f6eedc', fg: '#4a3f2e', link: '#7a5a2a', dark: false }
-        : { bg: '#fbfaf7', fg: '#34332f', link: '#3f6f8f', dark: false },
+        ? { bg: '#f8efdd', fg: '#45392a', link: '#965409', dark: false }
+        : { bg: '#fffcf6', fg: '#2a2824', link: '#9f5806', dark: false },
   )
 
   onMount(async () => {
@@ -232,6 +250,19 @@
   let copied = $state(false)
 
   // ---------- navigation ----------
+  // Android's Back button goes back in webview history when it can and exits
+  // the app otherwise. Give the open book a history entry so Back closes the
+  // book (saving the position) instead of the app. Also works in browsers.
+  onMount(() => {
+    const release = onBack(close)
+    const onNarrow = () => { narrow = narrowMq.matches; overlayOpen = false }
+    narrowMq.addEventListener('change', onNarrow)
+    return () => { narrowMq.removeEventListener('change', onNarrow); release() }
+  })
+  // Back closes the sidebar drawer and the highlight popup first.
+  $effect(() => { if (narrow && overlayOpen) return onBack(() => (overlayOpen = false)) })
+  $effect(() => { if (popup) return onBack(() => (popup = null)) })
+
   function close() {
     clearTimeout(saveTimer)
     if (loc) app.updateBook(book.id, { position: $state.snapshot(loc.position), progress: Math.max(0, Math.min(1, loc.progress)) })
@@ -253,7 +284,7 @@
     else if (mod && e.key === '-') { e.preventDefault(); isPdf ? zoomBy(1 / 1.15) : (s.fontSize = Math.max(60, s.fontSize - 10)) }
     else if (mod && e.key === '0') { e.preventDefault(); isPdf ? (zoom = 'fit-width') : (s.fontSize = 100) }
     else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); toggleBookmark() }
-    else if (mod && e.key === '\\') { e.preventDefault(); s.sidebarOpen = !s.sidebarOpen }
+    else if (mod && e.key === '\\') { e.preventDefault(); toggleSide() }
     else if (mod) return
     else if (isPdf && e.key.toLowerCase() === 'v') tool = 'select'
     else if (isPdf && e.key.toLowerCase() === 'p') tool = tool === 'pen' ? 'select' : 'pen'
@@ -287,12 +318,13 @@
 <div class="reader">
   <header class="bar">
     <button class="icon-btn" title="Back to library (Esc)" onclick={close}><Icon name="back" /> <span class="hide-sm">Library</span></button>
-    <button class="icon-btn" class:on={s.sidebarOpen} title="Toggle sidebar (Ctrl/⌘ \)" onclick={() => (s.sidebarOpen = !s.sidebarOpen)}><Icon name="sidebar" /></button>
+    <button class="icon-btn" class:on={sideOpen} title="Toggle sidebar (Ctrl/⌘ \)" onclick={toggleSide}><Icon name="sidebar" /></button>
     <div class="title" title={book.title}>
       <span class="t">{book.title}</span>
       {#if book.author}<span class="a">{book.author}</span>{/if}
     </div>
 
+    <div class="controls">
     <div class="group">
       <button class="icon-btn" title="Previous" onclick={() => viewer?.prev()}><Icon name="back" /></button>
       {#if isPdf && ready?.pageCount}
@@ -307,11 +339,11 @@
 
     <div class="group">
       {#if isPdf}
-        <button class="icon-btn" title="Zoom out (Ctrl/⌘ −)" onclick={() => zoomBy(1 / 1.15)}><Icon name="zoomOut" /></button>
+        <button class="icon-btn zoom-step" title="Zoom out (Ctrl/⌘ −)" onclick={() => zoomBy(1 / 1.15)}><Icon name="zoomOut" /></button>
         <button class="zoom-lbl" title="Fit width (Ctrl/⌘ 0)" onclick={() => (zoom = zoom === 'fit-width' ? 'fit-page' : 'fit-width')}>
           {zoom === 'fit-width' ? 'Fit width' : zoom === 'fit-page' ? 'Fit page' : Math.round(scale * 100) + '%'}
         </button>
-        <button class="icon-btn" title="Zoom in (Ctrl/⌘ +)" onclick={() => zoomBy(1.15)}><Icon name="zoomIn" /></button>
+        <button class="icon-btn zoom-step" title="Zoom in (Ctrl/⌘ +)" onclick={() => zoomBy(1.15)}><Icon name="zoomIn" /></button>
         {#if s.theme === 'dark'}
           <button class="icon-btn" class:on={s.dimPdfInDark} title="Dim pages in dark mode" onclick={() => (s.dimPdfInDark = !s.dimPdfInDark)}><Icon name="moon" size={15} /></button>
         {/if}
@@ -325,7 +357,10 @@
     </div>
 
     {#if isPdf}
-      <div class="group tools" role="toolbar" aria-label="Drawing tools">
+      <button class="icon-btn draw-toggle" class:on={showTools || tool !== 'select'} title="Drawing tools" aria-label="Drawing tools"
+        aria-expanded={showTools || tool !== 'select'}
+        onclick={() => { if (showTools || tool !== 'select') { showTools = false; tool = 'select' } else showTools = true }}><Icon name="pen" size={16} /></button>
+      <div class="group tools" class:collapsed={!showTools && tool === 'select'} role="toolbar" aria-label="Drawing tools">
         <button class="icon-btn" class:on={tool === 'select'} title="Select text & highlight (V)" onclick={() => (tool = 'select')}><Icon name="pointer" size={16} /></button>
         <button class="icon-btn" class:on={tool === 'pen'} title="Pen (P)" onclick={() => (tool = tool === 'pen' ? 'select' : 'pen')}><Icon name="pen" size={16} /></button>
         <button class="icon-btn" class:on={tool === 'marker'} title="Highlighter pen (M)" onclick={() => (tool = tool === 'marker' ? 'select' : 'marker')}><Icon name="marker" size={16} /></button>
@@ -334,16 +369,22 @@
         <button class="icon-btn" title="Redo (Ctrl/⌘ Shift Z)" onclick={redo}><Icon name="redo" size={16} /></button>
       </div>
     {/if}
+    </div>
 
     <button class="icon-btn" class:on={!!currentBookmark} title="Bookmark this page (Ctrl/⌘ D)" onclick={toggleBookmark}>
       <Icon name="bookmark" fill={!!currentBookmark} />
     </button>
-    <ThemeSwitch />
+    <span class="theme-full"><ThemeSwitch /></span>
+    <span class="theme-compact"><ThemeSwitch compact /></span>
   </header>
 
   <div class="body">
-    {#if s.sidebarOpen}
-      <aside class="side" style:width="{s.sidebarWidth}px">
+    {#if sideOpen}
+      {#if narrow}
+        <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+        <div class="side-scrim" onclick={() => (overlayOpen = false)}></div>
+      {/if}
+      <aside class="side" class:overlay={narrow} style:width={narrow ? undefined : `${s.sidebarWidth}px`}>
         <nav class="tabs">
           <button class:on={tab === 'outline'} onclick={() => (tab = 'outline')} title="Outline"><Icon name="toc" size={16} /><span>Outline</span></button>
           {#if ready?.renderThumb}
@@ -355,7 +396,7 @@
         <div class="pane">
           {#if tab === 'outline'}
             {#if outline.length}
-              <OutlineTree items={outline} onpick={(t) => viewer?.goTo(t)} />
+              <OutlineTree items={outline} onpick={(t) => pick(() => viewer?.goTo(t))} />
             {:else}
               <div class="empty">{ready ? 'This document has no outline.' : 'Loading…'}</div>
             {/if}
@@ -368,7 +409,7 @@
               <div class="pages-body">
                 <PageThumbs count={ready.pageCount} current={loc?.page ?? 1} size={s.thumbSize}
                   {annotations} {bookmarkedPages} render={ready.renderThumb}
-                  onpick={(n) => viewer?.goToPage(n)} oncontext={thumbMenu} />
+                  onpick={(n) => pick(() => viewer?.goToPage(n))} oncontext={thumbMenu} />
               </div>
             </div>
           {:else if tab === 'bookmarks'}
@@ -376,7 +417,7 @@
               <ul class="items">
                 {#each bookmarks as b (b.id)}
                   <li class:cur={currentBookmark?.id === b.id}>
-                    <button class="item" onclick={() => viewer?.goTo(b.anchor)}>
+                    <button class="item" onclick={() => pick(() => viewer?.goTo(b.anchor))}>
                       <Icon name="bookmark" size={14} fill />
                       <span class="lbl">{b.label}</span>
                       <small>{fmtDate(b.createdAt)}</small>
@@ -386,7 +427,7 @@
                 {/each}
               </ul>
             {:else}
-              <div class="empty">No bookmarks yet.<br />Press <kbd>Ctrl/⌘ D</kbd> or the bookmark button to save this spot.</div>
+              <div class="empty">No bookmarks yet.<br />{#if isTouchUI}Tap the bookmark button at the top to save this spot.{:else}Press <kbd>Ctrl/⌘ D</kbd> or the bookmark button to save this spot.{/if}</div>
             {/if}
           {:else if tab === 'highlights'}
             {#if highlights.length}
@@ -404,7 +445,7 @@
               <ul class="hls">
                 {#each shownHighlights as h (h.id)}
                   <li style:--c={h.color}>
-                    <button class="hl" onclick={() => viewer?.goTo(h.anchor)}
+                    <button class="hl" onclick={() => pick(() => viewer?.goTo(h.anchor))}
                       oncontextmenu={(e) => { e.preventDefault(); popup = { mode: 'edit', id: h.id, rect: (e.currentTarget as HTMLElement).getBoundingClientRect() } }}>
                       <span class="txt">{h.text}</span>
                       {#if h.note}<span class="nt"><Icon name="note" size={12} /> {h.note}</span>{/if}
@@ -421,7 +462,7 @@
               <ul class="items">
                 {#each inkPages as [page, n]}
                   <li>
-                    <button class="item" onclick={() => viewer?.goToPage(page)}>
+                    <button class="item" onclick={() => pick(() => viewer?.goToPage(page))}>
                       <Icon name="pen" size={14} />
                       <span class="lbl">Page {page}</span>
                       <small>{n} stroke{n > 1 ? 's' : ''}</small>
@@ -434,8 +475,10 @@
           {/if}
         </div>
       </aside>
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="resizer" onpointerdown={startResize}></div>
+      {#if !narrow}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="resizer" onpointerdown={startResize}></div>
+      {/if}
     {/if}
 
     <section class="stage" style:background={isPdf ? 'var(--reader-bg)' : readerTheme.bg}>
@@ -446,7 +489,7 @@
           <PdfView bind:this={viewer} {file} initial={book.position} {annotations} {zoom}
             dim={s.theme === 'dark' && s.dimPdfInDark}
             onready={onReady} onrelocate={onRelocate} onselect={onSelect}
-            onannotationclick={onAnnotationClick} onscale={(v) => (scale = v)}
+            onannotationclick={onAnnotationClick} onscale={(v) => (scale = v)} onzoom={(z) => (zoom = z)}
             onerror={(m) => (error = m)}
             {tool} {pen} oninkadd={addInk} onerase={eraseInk} />
           {#if tool === 'pen' || tool === 'marker'}
@@ -464,7 +507,7 @@
               {/each}
             </div>
           {:else if tool === 'eraser'}
-            <div class="penbar hint">Click or drag over a stroke to erase it · Esc to stop</div>
+            <div class="penbar hint">{isTouchUI ? 'Tap or drag over a stroke to erase it' : 'Click or drag over a stroke to erase it · Esc to stop'}</div>
           {/if}
         {:else}
           <FoliateView bind:this={viewer} {file} initial={book.position} {annotations}
@@ -527,11 +570,14 @@
   .title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; padding: 0 8px; }
   .title .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .title .a { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 2; }
+  .controls { display: contents; }
+  .draw-toggle, .theme-compact { display: none; }
+  .theme-full { display: contents; }
   .group { display: flex; align-items: center; gap: 2px; padding: 0 6px; border-left: 1px solid var(--border); }
   .page-in { width: 52px; height: 26px; text-align: center; padding: 2px 4px; }
   .of { font-size: 12px; color: var(--muted); padding: 0 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .zoom-lbl { font-size: 12px; color: var(--muted); min-width: 62px; height: 26px; border-radius: 6px; }
-  .zoom-lbl:hover { background: var(--hover); color: var(--text); }
+  @media (hover: hover) { .zoom-lbl:hover { background: var(--hover); color: var(--text); } }
   .aa { font-family: Georgia, serif; font-size: 17px; font-weight: 600; }
   .aa.sm { font-size: 12px; }
 
@@ -552,13 +598,14 @@
 
   .items { list-style: none; margin: 0; padding: 6px; }
   .items li { display: flex; align-items: center; border-radius: 6px; }
-  .items li:hover { background: var(--hover); }
+  @media (hover: hover) { .items li:hover { background: var(--hover); } }
   .items li.cur { background: var(--active); }
-  .item { flex: 1; display: flex; align-items: center; gap: 8px; padding: 7px 8px; text-align: left; min-width: 0; color: var(--accent); }
+  .item { flex: 1; display: flex; align-items: center; gap: 8px; padding: 7px 8px; text-align: left; min-width: 0; color: var(--accent-ink); }
   .item .lbl { flex: 1; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
   .item small { color: var(--muted); font-size: 11px; }
   .del { opacity: 0; height: 24px; min-width: 24px; padding: 0; }
   .items li:hover .del { opacity: 1; }
+  @media (hover: none) { .del { opacity: 0.7; } } /* touch: no hover to reveal it */
 
   .hl-tools { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px 2px; }
   .filters { display: flex; align-items: center; gap: 5px; }
@@ -572,7 +619,8 @@
     padding: 8px 10px 8px 12px; border-radius: 6px; background: var(--surface);
     border-left: 4px solid var(--c); box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
   }
-  .hl:hover { background: var(--hover); }
+  @media (hover: hover) { .hl:hover { background: var(--hover); } }
+  .hl:active { background: var(--hover); }
   .txt { font-size: 13px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 5; line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
   .nt { font-size: 12px; color: var(--muted); display: flex; gap: 5px; align-items: baseline; font-style: italic; }
   .hl small { font-size: 11px; color: var(--muted); }
@@ -584,7 +632,7 @@
     display: flex; align-items: center; justify-content: center; color: var(--muted);
     opacity: 0; transition: opacity 0.15s; border-radius: 8px; z-index: 2;
   }
-  .edge:hover { opacity: 0.8; background: color-mix(in srgb, var(--hover) 70%, transparent); }
+  @media (hover: hover) { .edge:hover { opacity: 0.8; background: color-mix(in srgb, var(--hover) 70%, transparent); } }
   .edge.left { left: 6px; }
   .edge.right { right: 6px; }
   .loading, .error { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--muted); gap: 8px; }
@@ -621,6 +669,61 @@
     background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow);
     padding: 8px 16px; border-radius: 20px; font-size: 13px;
   }
-  @media (max-width: 1100px) { .tools button[title^='Undo'], .tools button[title^='Redo'] { display: none; } }
+  /* Narrow mouse windows have Ctrl/⌘ Z; touch screens (portrait tablets) need the buttons. */
+  @media (max-width: 1100px) and (hover: hover) { .tools button[title^='Undo'], .tools button[title^='Redo'] { display: none; } }
   @media (max-width: 820px) { .hide-sm, .title .a { display: none; } }
+
+  /* Touch: finger-sized controls in the bar, footer and sidebar. */
+  @media (pointer: coarse) {
+    .bar { padding: 6px 8px; gap: 4px; }
+    .page-in { width: 58px; height: 38px; min-height: 0; }
+    .of { font-size: 14px; }
+    .zoom-lbl { font-size: 14px; height: 40px; min-width: 72px; border-radius: 9px; }
+    .tabs button { padding: 10px 12px 11px; font-size: 14px; }
+    .item { padding: 11px 10px; }
+    .item .lbl { font-size: 14px; }
+    .del { height: 38px; min-width: 38px; }
+    .hl { padding: 10px 12px 10px 14px; }
+    .txt { font-size: 14px; }
+    .f { font-size: 13px; padding: 5px 12px; }
+    .f.dot { width: 26px; height: 26px; }
+    .foot { padding: 6px 14px; font-size: 13px; gap: 14px; }
+    .prog { height: 28px; }
+    .prog-bar { height: 4px; }
+    .penbar { gap: 8px; padding: 8px 12px; border-radius: 26px; }
+    .penbar .sw { width: 30px; height: 30px; }
+    .penbar .wd { width: 40px; height: 34px; }
+    .pages-head input { width: 120px; }
+  }
+
+  /* Phones, portrait tablets and touch tablets: two rows.
+     Row 1: back, sidebar, title, bookmark, theme. Row 2: page, zoom/text, tools. */
+  @media (max-width: 900px), (pointer: coarse) and (max-width: 1200px) {
+    .bar { flex-wrap: wrap; row-gap: 2px; }
+    .title { order: 0; flex: 1 1 0; padding: 0 4px; }
+    .controls {
+      order: 2; flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+      gap: 2px 0; border-top: 1px solid var(--border); padding-top: 3px; margin: 0 -8px; padding-inline: 4px;
+    }
+    .controls .group:first-child { border-left: none; }
+    .theme-full { display: none; }
+    .theme-compact { display: contents; }
+    .draw-toggle { display: inline-flex; margin-left: 6px; }
+    .tools.collapsed { display: none; }
+  }
+  @media (max-width: 480px) {
+    /* pinch to zoom instead; the label still toggles fit width / fit page */
+    .zoom-step { display: none; }
+    .group { padding: 0 3px; }
+  }
+
+  /* Narrow screens: the sidebar is a drawer over the page. */
+  .body { position: relative; }
+  .side.overlay {
+    position: absolute; z-index: 20; top: 0; bottom: 0; left: 0;
+    width: min(360px, 88vw); box-shadow: var(--shadow); border-right: 1px solid var(--border);
+    animation: side-in 0.2s ease-out;
+  }
+  @keyframes side-in { from { transform: translateX(-30px); opacity: 0.3; } }
+  .side-scrim { position: absolute; inset: 0; z-index: 19; background: rgb(0 0 0 / 0.25); }
 </style>

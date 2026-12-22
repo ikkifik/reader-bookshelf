@@ -11,6 +11,86 @@ The version is kept in sync in `package.json`, `src-tauri/tauri.conf.json` and `
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-23
+
+### Changed
+- **App icon in the new palette:** the open book now sits on a honey-amber tile (`#f6b84e` → `#e08a1f`) with pastel pages and a soft-black bookmark ribbon, instead of the sage-green tile and orange ribbon. This covers every platform: the Android launcher (adaptive and themed icons), Windows, macOS, Linux, the browser favicon and the logo in the library sidebar.
+
+## [0.4.1] - 2026-12-23
+
+### Changed
+- **New color palette:** the sage-green accent is replaced by **honey amber**, with soft ink black and pastel paper white, in all three themes.
+  - **Light:** warm paper white (`#faf6ee`), near-black text (`#262420`), amber accent (`#f2a93b`).
+  - **Sepia:** deeper parchment with an orange-amber accent (`#e8952e`).
+  - **Dark:** warm black (`#1a1917`), pastel-white text (`#ede6d8`), golden accent (`#f4b350`).
+- Main buttons and selection ticks show dark text on amber instead of white, so they stay readable.
+- Accent text and icons (active category, category chips, bookmarks, checkmarks, current page) use a deeper burnt-orange shade that passes a 4.5:1 contrast check on the page background.
+- Generated covers for books without a thumbnail use warm honey-to-peach tones instead of random hues.
+- Ebook page colors and links follow the new palette.
+- The Android window background matches it, so the status and navigation bar areas stay seamless.
+
+## [0.4.0] - 2026-12-23
+
+### Added
+- **Selection mode on touch screens:** long-press a book to select it. While selecting, a tap adds or removes a book, and another long-press opens the menu for the whole selection. A selection bar offers **Select all**, **Categorize**, **Remove** and **More**. Select all takes every document in the current view: the open category, Recently read, Not started or All documents, narrowed by the search box. A **Select** button in the library toolbar starts selection mode too, also with a mouse, and the book menu has a **Select** entry.
+- **Categorize** opens a list of categories with checkmarks that stay open, so you can add or remove several categories in one go.
+- **Pinch to zoom** in PDFs on touch screens. The spot under your fingers stays in place.
+- **Back button** (Android, and the browser's Back) closes the topmost thing that is open, in this order: a menu or dialog, the highlight popup, the sidebar or category drawer, selection mode, then the open book. Only after that does it leave the app.
+
+### Changed
+- **Touch-sized controls:** on touch screens, toolbar buttons, menu items, inputs, highlight colors and pen options are about 42px, text is a bit larger, and there is no blue flash or "stuck" hover color after a tap.
+- **Library on phones and portrait tablets** (narrower than 900px):
+  - The categories sidebar is a slide-in drawer, opened with the ☰ button.
+  - The toolbar has two rows: title, Select and Add on the first; search, sort and view on the second.
+  - Sorting is a single button that opens a menu.
+  - The grid always fits at least two columns.
+  - The details view shows the title with author, format and progress underneath instead of seven cramped columns.
+- **Reader on phones and touch tablets:**
+  - The top bar has two rows: back, sidebar, title, bookmark and theme on the first; page, zoom or text size, and tools on the second.
+  - The PDF drawing tools hide behind one **Draw** button.
+  - The theme switch is a single button that cycles through the themes.
+  - On phones the zoom −/+ buttons give way to pinching.
+- **Reader sidebar on narrow screens** slides over the page instead of squeezing it, starts closed, and closes after you pick a chapter, page, bookmark or highlight.
+- **Menus on phones** open as a bottom sheet.
+- PDF pages use more of a phone's width (8px margins instead of 24px).
+- Touch hints in the library and reader describe taps and long-presses instead of right-clicks and keyboard shortcuts.
+
+### Fixed
+- Zooming far into a PDF on a phone could create canvases too big for its memory. Page canvases are now capped at about 6 megapixels on touch devices (16 on desktop), and the sharpness drops slightly only at very high zoom.
+
+## [0.3.3] - 2026-12-22
+
+### Fixed
+- The PDF reader's **Undo/Redo** buttons were hidden on screens narrower than 1100px, which included portrait tablets, where there are no keyboard shortcuts. They now stay visible on touch screens and are only hidden in narrow mouse-driven windows.
+
+## [0.3.2] - 2026-12-22
+
+### Changed
+- **New app icon:** a refined open book on a soft sage gradient, with page thickness, faint text lines and an orange bookmark ribbon. It is used on Windows, macOS and Linux, as the browser favicon and as the logo in the library sidebar.
+- **Android:** the launcher showed Tauri's default logo. It now shows the app's own icon as a proper adaptive icon, so it fills Samsung's rounded square and any other launcher shape, plus a monochrome version for Android 13+ themed icons.
+- Icon sources live in `app-icon/` (SVG). Run `npm run icons` to regenerate every platform's icons from them.
+- **Android:** the app explicitly supports portrait and landscape in all four directions (`screenOrientation="fullUser"`), following the system's auto-rotate setting. An open book stays open while the screen rotates.
+
+## [0.3.1] - 2026-12-22
+
+### Fixed
+- **Highlighting on touch screens:** selecting text with a long-press (or dragging the selection handles) now opens the highlight popup in both the PDF and the ebook reader. Touch selections end in `pointercancel`, so the readers now also watch `selectionchange` for touch and pen input. Mouse behavior is unchanged.
+- On touch screens the highlight popup opens below the selection, so it no longer sits under the system's Copy/Share bar.
+- **Android Back button** now closes the open book and returns to the library (saving the reading position) instead of closing the app. In the browser version, the browser's Back button does the same.
+- The library toolbar wraps onto a second line in narrow windows and on portrait tablets, so the **Add files** button and the view switches are never cut off.
+
+## [0.3.0] - 2026-12-22
+
+### Added
+- **Android app** (tested build target: arm64 tablets and phones, Android 7+). Build it on Windows with `npm run android:build` (see `scripts/build-android.ps1`); the APK is signed with the key in `android-signing/` (gitignored).
+- On Android, books are picked with the system file picker and stored in the app's own database, as in the browser version. Links in books open in the system browser.
+- The app keeps clear of Android's status bar, navigation bar, camera cutout and on-screen keyboard, and the bar areas use the app's background color.
+
+### Changed
+- The importer now refuses unsupported file types with a clear reason instead of trying to open them.
+- On touch screens, the delete buttons in the reader's bookmark and highlight lists stay visible (there is no hover to reveal them).
+- Desktop-only actions (Add folder, drag and drop, Show original file, Open library folder) are hidden on Android, and hints say "long-press" instead of "right-click".
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

@@ -3,7 +3,8 @@
   import { app, FORMAT_LABEL, formatDate, formatSize, type SortKey } from '../lib/state.svelte'
   import type { Book } from '../lib/db'
   import { downscale, generateThumb, importFiles } from '../lib/importer'
-  import { getLibraryDir, isSupported, isTauri, pickFiles, pickFolder, pickImage, revealInFolder, type PickedFile } from '../lib/platform'
+  import { getLibraryDir, isAndroid, isDesktop, isSupported, isTouchUI, pickFiles, pickFolder, pickImage, revealInFolder, type PickedFile } from '../lib/platform'
+  import { onBack } from '../lib/back'
   import Icon from './Icon.svelte'
   import ThemeSwitch from './ThemeSwitch.svelte'
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte'
@@ -14,7 +15,11 @@
   let filter = $state<Filter>({ kind: 'all' })
   let query = $state('')
   let selected = $state<Set<string>>(new Set())
-  let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null)
+  /** Selection mode (long-press on touch, or the Select button): taps toggle books. */
+  let selectMode = $state(false)
+  /** Category drawer on narrow screens. */
+  let navOpen = $state(false)
+  let menu = $state<{ x: number; y: number; title?: string; items: MenuItem[] | (() => MenuItem[]) } | null>(null)
   let importing = $state<{ done: number; total: number } | null>(null)
   let newCat = $state<string | null>(null)
   let renaming = $state<string | null>(null)
@@ -50,7 +55,41 @@
     : app.categories.find((c) => c.id === (filter as any).id)?.name ?? 'Category',
   )
 
-  const countFor = (catId: string) => app.books.filter((b) => b.categories.includes(catId)).length
+  const counts = $derived.by(() => {
+    const m: Record<string, number> = {}
+    for (const b of app.books) for (const c of b.categories) m[c] = (m[c] ?? 0) + 1
+    return m
+  })
+
+  const allSelected = $derived(filtered.length > 0 && filtered.every((b) => selected.has(b.id)))
+
+  // Android Back leaves selection mode / closes the drawer before leaving the app.
+  $effect(() => { if (selectMode) return onBack(exitSelect) })
+  $effect(() => { if (navOpen) return onBack(() => (navOpen = false)) })
+
+  function setFilter(f: Filter) {
+    filter = f
+    navOpen = false
+    if (selectMode) exitSelect()
+  }
+
+  function exitSelect() {
+    selectMode = false
+    selected = new Set()
+  }
+
+  function toggle(id: string) {
+    const next = new Set(selected)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    selected = next
+    if (!next.size) selectMode = false // deselected the last one: done selecting
+  }
+
+  /** Select every document in the current view (category, filter and search). */
+  function selectAll() {
+    selected = allSelected ? new Set() : new Set(filtered.map((b) => b.id))
+  }
 
   async function doImport(files: PickedFile[]) {
     if (!files.length) return
@@ -71,6 +110,7 @@
   }
 
   function open(b: Book) {
+    if (selectMode) exitSelect()
     if (b.missing) {
       alertDialog('File not found', `The file could not be found. It may have been moved, renamed or deleted:\n\n${b.path}`)
       return
@@ -78,8 +118,50 @@
     app.openBookId = b.id
   }
 
+  // ---- long-press (touch, pen) ----
+  // Timed here rather than left to the contextmenu event: iOS never sends one
+  // and Android sends it late. Whichever comes first wins, once per press.
+  let lastPointer = 'mouse'
+  let suppressClick = false // the click that ends a long-press
+  let pressHandled = false
+  let press: { x: number; y: number; timer: ReturnType<typeof setTimeout> } | null = null
+
+  function onItemPointerDown(e: PointerEvent, b: Book) {
+    lastPointer = e.pointerType
+    suppressClick = false
+    pressHandled = false
+    cancelPress()
+    if (e.pointerType === 'mouse') return
+    const x = e.clientX, y = e.clientY
+    press = { x, y, timer: setTimeout(() => { press = null; longPress(b, x, y) }, 500) }
+  }
+  function onItemPointerMove(e: PointerEvent) {
+    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) cancelPress()
+  }
+  function cancelPress() {
+    if (press) { clearTimeout(press.timer); press = null }
+  }
+
+  /**
+   * The first long-press starts selection mode with that book; in selection
+   * mode it opens the menu for the whole selection.
+   */
+  function longPress(b: Book, x: number, y: number) {
+    if (pressHandled) return
+    pressHandled = suppressClick = true
+    if (!selectMode) {
+      selectMode = true
+      selected = new Set([b.id])
+      return
+    }
+    if (!selected.has(b.id)) selected = new Set([...selected, b.id])
+    bookMenu({ x, y }, b)
+  }
+
   function onItemClick(e: MouseEvent, b: Book) {
-    if (e.metaKey || e.ctrlKey || e.shiftKey) {
+    if (suppressClick) { suppressClick = false; return } // the long-press that just selected it
+    if (selectMode) toggle(b.id)
+    else if (e.metaKey || e.ctrlKey || e.shiftKey) {
       const next = new Set(selected)
       if (e.shiftKey && selected.size) {
         const ids = filtered.map((x) => x.id)
@@ -94,25 +176,68 @@
     } else open(b)
   }
 
-  function bookMenu(e: MouseEvent, b: Book) {
+  /** Right-click (mouse): the menu. Touch: Android's own long-press. */
+  function onItemContext(e: MouseEvent, b: Book) {
     e.preventDefault()
-    const ids = selected.has(b.id) ? [...selected] : [b.id]
-    const single = ids.length === 1
+    const pt = (e as PointerEvent).pointerType || lastPointer
+    if (pt === 'touch' || pt === 'pen') {
+      cancelPress()
+      longPress(b, e.clientX, e.clientY)
+    } else bookMenu({ x: e.clientX, y: e.clientY }, b)
+  }
+
+  /** Where a menu opened from a toolbar button should appear. */
+  function below(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    return { x: r.left, y: r.bottom + 4 }
+  }
+
+  const nDocs = (n: number) => `${n} document${n > 1 ? 's' : ''}`
+
+  /** Category toggles for these books (checked = every one of them has it). */
+  function categoryItems(ids: string[]): MenuItem[] {
     const items: MenuItem[] = []
-    if (single) items.push({ label: 'Open', icon: 'book', action: () => open(b) })
-    if (single && isTauri && b.originalPath) items.push({ label: 'Show original file', icon: 'reveal', action: () => revealInFolder(b.originalPath!) })
-    if (single) items.push({ label: 'Edit details…', icon: 'edit', action: () => editDetails(b) })
-    if (single) items.push({ label: 'Change thumbnail…', icon: 'image', action: () => changeThumb(b) })
-    if (single && (b.customThumb || !app.thumbs[b.id])) items.push({ label: b.customThumb ? 'Reset thumbnail' : 'Generate thumbnail', icon: 'refresh', action: () => resetThumb(b) })
-    items.push({ sep: true }, { heading: 'Categories' })
     for (const c of app.categories) {
       const all = ids.every((id) => app.books.find((x) => x.id === id)?.categories.includes(c.id))
-      items.push({ label: c.name, icon: 'tag', checked: all, action: () => app.toggleCategory(ids, c.id, !all) })
+      items.push({ label: c.name, icon: 'tag', checked: all, keepOpen: true, action: () => app.toggleCategory(ids, c.id, !all) })
     }
     items.push({ label: 'New category…', icon: 'plus', action: async () => {
       const name = await promptDialog('New category', 'Name', '', 'Create')
       if (name?.trim()) { const c = await app.addCategory(name); await app.toggleCategory(ids, c.id, true) }
     } })
+    return items
+  }
+
+  function categorizeMenu(e: MouseEvent) {
+    const ids = [...selected]
+    if (!ids.length) return
+    menu = { ...below(e), title: `Categories for ${nDocs(ids.length)}`, items: () => categoryItems(ids) }
+  }
+
+  function sortMenu(e: MouseEvent) {
+    menu = { ...below(e), title: 'Sort by', items: () => [
+      ...columns.map((c) => ({ label: c.label, checked: s.sortKey === c.key, action: () => { if (s.sortKey !== c.key) setSort(c.key) } })),
+      { sep: true },
+      { label: 'Ascending', icon: 'chevronDown', checked: s.sortDir === 1, action: () => (s.sortDir = 1) },
+      { label: 'Descending', icon: 'chevronDown', checked: s.sortDir === -1, action: () => (s.sortDir = -1) },
+    ] }
+  }
+
+  function bookMenu(at: { x: number; y: number }, b: Book) {
+    const ids = selected.has(b.id) ? [...selected] : [b.id]
+    menu = { ...at, title: ids.length === 1 ? b.title : nDocs(ids.length), items: () => bookMenuItems(b, ids) }
+  }
+
+  function bookMenuItems(b: Book, ids: string[]): MenuItem[] {
+    const single = ids.length === 1
+    const items: MenuItem[] = []
+    if (single) items.push({ label: 'Open', icon: 'book', action: () => open(b) })
+    if (!selectMode) items.push({ label: 'Select', icon: 'select', action: () => { selectMode = true; selected = new Set(ids) } })
+    if (single && isDesktop && b.originalPath) items.push({ label: 'Show original file', icon: 'reveal', action: () => revealInFolder(b.originalPath!) })
+    if (single) items.push({ label: 'Edit details…', icon: 'edit', action: () => editDetails(b) })
+    if (single) items.push({ label: 'Change thumbnail…', icon: 'image', action: () => changeThumb(b) })
+    if (single && (b.customThumb || !app.thumbs[b.id])) items.push({ label: b.customThumb ? 'Reset thumbnail' : 'Generate thumbnail', icon: 'refresh', action: () => resetThumb(b) })
+    items.push({ sep: true }, { heading: 'Categories' }, ...categoryItems(ids))
     if (single && b.progress > 0) {
       items.push({ sep: true }, { label: 'Mark as unread', icon: 'clock', action: () => app.updateBook(b.id, { progress: 0, position: undefined, lastOpenedAt: undefined }) })
     }
@@ -121,7 +246,7 @@
       icon: 'trash', danger: true,
       action: () => removeBooks(ids),
     })
-    menu = { x: e.clientX, y: e.clientY, items }
+    return items
   }
 
   async function removeBooks(ids: string[]) {
@@ -130,7 +255,7 @@
       : "Remove this document from the library? Its highlights, drawings and bookmarks, and the app's copy of the file, will be deleted. Your original file is not touched."
     if (!(await confirmDialog('Remove from library', msg, 'Remove', true))) return
     await app.removeBooks(ids)
-    selected = new Set()
+    exitSelect()
   }
 
   async function changeThumb(b: Book) {
@@ -149,8 +274,9 @@
     }
   }
 
-  // Soft, stable color per book for generated covers.
-  const coverHue = (id: string) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7)
+  // Soft, stable color per book for generated covers: warm hues only
+  // (orange to honey, 18–52°) to match the amber palette.
+  const coverHue = (id: string) => 18 + ([...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 997, 7) % 35)
 
   async function editDetails(b: Book) {
     const r = await dialog.open({
@@ -163,12 +289,12 @@
   function catMenu(e: MouseEvent, id: string) {
     e.preventDefault()
     menu = {
-      x: e.clientX, y: e.clientY, items: [
+      x: e.clientX, y: e.clientY, title: app.categories.find((c) => c.id === id)?.name, items: [
         { label: 'Rename', icon: 'edit', action: () => { renaming = id; renameValue = app.categories.find((c) => c.id === id)!.name } },
         { label: 'Delete category', icon: 'trash', danger: true, action: async () => {
           if (await confirmDialog('Delete category', 'Delete this category? The documents stay in your library.', 'Delete', true)) {
             app.deleteCategory(id)
-            if (filter.kind === 'cat' && filter.id === id) filter = { kind: 'all' }
+            if (filter.kind === 'cat' && filter.id === id) setFilter({ kind: 'all' })
           }
         } },
       ],
@@ -178,7 +304,7 @@
   async function commitNewCat() {
     if (newCat?.trim()) {
       const c = await app.addCategory(newCat)
-      filter = { kind: 'cat', id: c.id }
+      setFilter({ kind: 'cat', id: c.id })
     }
     newCat = null
   }
@@ -211,13 +337,13 @@
     if (e.dataTransfer?.types.includes('application/x-shelf-books')) return
     e.preventDefault()
     dropHover = false
-    if (isTauri) return // handled by native drag-drop event below
+    if (isDesktop) return // handled by native drag-drop event below
     const files = [...(e.dataTransfer?.files ?? [])].filter((f) => isSupported(f.name))
     doImport(files.map((file) => ({ name: file.name, size: file.size, file })))
   }
 
   onMount(() => {
-    if (!isTauri) return
+    if (!isDesktop) return
     let unlisten: (() => void) | undefined
     ;(async () => {
       const { getCurrentWebview } = await import('@tauri-apps/api/webview')
@@ -241,7 +367,7 @@
   function onKey(e: KeyboardEvent) {
     if ((e.target as HTMLElement).tagName === 'INPUT') return
     if ((e.metaKey || e.ctrlKey) && e.key === 'a') { e.preventDefault(); selected = new Set(filtered.map((b) => b.id)) }
-    else if (e.key === 'Escape') selected = new Set()
+    else if (e.key === 'Escape') { if (navOpen) navOpen = false; else exitSelect() }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && selected.size) removeBooks([...selected])
   }
 
@@ -264,17 +390,21 @@
 />
 
 <div class="layout">
-  <aside class="nav" style:width="{s.sidebarWidth - 30}px">
+  {#if navOpen}
+    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+    <div class="scrim" onclick={() => (navOpen = false)}></div>
+  {/if}
+  <aside class="nav" class:open={navOpen} style:width="{s.sidebarWidth - 30}px">
     <div class="brand"><img src="/icon.svg" alt="" width="22" height="22" /> Shelf Reader</div>
 
     <div class="section">
-      <button class="nav-item" class:on={filter.kind === 'all'} onclick={() => (filter = { kind: 'all' })}>
+      <button class="nav-item" class:on={filter.kind === 'all'} onclick={() => setFilter({ kind: 'all' })}>
         <Icon name="library" size={16} /> <span>All documents</span> <em>{app.books.length}</em>
       </button>
-      <button class="nav-item" class:on={filter.kind === 'recent'} onclick={() => (filter = { kind: 'recent' })}>
+      <button class="nav-item" class:on={filter.kind === 'recent'} onclick={() => setFilter({ kind: 'recent' })}>
         <Icon name="clock" size={16} /> <span>Recently read</span>
       </button>
-      <button class="nav-item" class:on={filter.kind === 'unread'} onclick={() => (filter = { kind: 'unread' })}>
+      <button class="nav-item" class:on={filter.kind === 'unread'} onclick={() => setFilter({ kind: 'unread' })}>
         <Icon name="bookmark" size={16} /> <span>Not started</span>
       </button>
     </div>
@@ -293,13 +423,13 @@
         {:else}
           <button class="nav-item" class:on={filter.kind === 'cat' && filter.id === c.id}
             class:drop={dragCatHover === c.id}
-            onclick={() => (filter = { kind: 'cat', id: c.id })}
+            onclick={() => setFilter({ kind: 'cat', id: c.id })}
             oncontextmenu={(e) => catMenu(e, c.id)}
             ondblclick={() => { renaming = c.id; renameValue = c.name }}
             ondragover={(e) => { e.preventDefault(); dragCatHover = c.id }}
             ondragleave={() => (dragCatHover = null)}
             ondrop={(e) => onCatDrop(e, c.id)}>
-            <Icon name="tag" size={15} /> <span>{c.name}</span> <em>{countFor(c.id)}</em>
+            <Icon name="tag" size={15} /> <span>{c.name}</span> <em>{counts[c.id] ?? 0}</em>
           </button>
         {/if}
       {/each}
@@ -309,13 +439,13 @@
           onkeydown={(e) => { if (e.key === 'Enter') commitNewCat(); if (e.key === 'Escape') newCat = null }}
           onblur={commitNewCat} />
       {:else if !app.categories.length}
-        <p class="hint">Group documents you want to focus on. Drag books here, or right‑click a book.</p>
+        <p class="hint">Group documents you want to focus on. {isTouchUI ? 'Long‑press a book to select it, then tap Categorize. Long‑press a category to rename it.' : 'Drag books here, or right‑click a book.'}</p>
       {/if}
     </div>
 
     <div class="nav-foot">
       <ThemeSwitch />
-      {#if isTauri}
+      {#if isDesktop}
         <button class="icon-btn" title="Open the library folder (the app's copies of your documents)"
           onclick={async () => { const d = await getLibraryDir(); if (d) revealInFolder(d) }}><Icon name="folder" size={15} /></button>
       {/if}
@@ -324,35 +454,53 @@
 
   <main class="content">
     <header class="toolbar">
+      <button class="icon-btn menu-btn" title="Categories" aria-label="Show categories" onclick={() => (navOpen = true)}><Icon name="menu" /></button>
       <h1>{heading}</h1>
       <div class="search">
         <Icon name="search" size={15} />
-        <input placeholder="Search title or author" bind:value={query} />
+        <input type="search" placeholder="Search title or author" bind:value={query} enterkeyhint="search" />
       </div>
       <div class="spacer"></div>
-      {#if s.viewMode === 'grid'}
-        <select bind:value={s.sortKey} title="Sort by">
-          {#each columns as c}<option value={c.key}>{c.label}</option>{/each}
-        </select>
-        <button class="icon-btn" title="Sort direction" onclick={() => (s.sortDir = (s.sortDir * -1) as 1 | -1)}>
-          <span class="dir">{s.sortDir === 1 ? '↑' : '↓'}</span>
-        </button>
-        <input type="range" min="110" max="230" bind:value={s.gridSize} title="Thumbnail size" class="size-range" />
-      {/if}
-      <div class="seg">
-        <button class:on={s.viewMode === 'grid'} title="Thumbnail view" onclick={() => (s.viewMode = 'grid')}><Icon name="grid" size={15} /></button>
-        <button class:on={s.viewMode === 'list'} title="Details view" onclick={() => (s.viewMode = 'list')}><Icon name="list" size={15} /></button>
+      <div class="view-tools">
+        {#if s.viewMode === 'grid'}
+          <select class="wide-only" bind:value={s.sortKey} title="Sort by">
+            {#each columns as c}<option value={c.key}>{c.label}</option>{/each}
+          </select>
+          <button class="icon-btn wide-only" title="Sort direction" onclick={() => (s.sortDir = (s.sortDir * -1) as 1 | -1)}>
+            <span class="dir">{s.sortDir === 1 ? '↑' : '↓'}</span>
+          </button>
+          <input type="range" min="110" max="230" bind:value={s.gridSize} title="Thumbnail size" class="size-range wide-only" />
+        {/if}
+        <button class="icon-btn narrow-only" title="Sort" aria-label="Sort" onclick={sortMenu}><Icon name="sort" /></button>
+        <div class="seg">
+          <button class:on={s.viewMode === 'grid'} title="Thumbnail view" onclick={() => (s.viewMode = 'grid')}><Icon name="grid" size={15} /></button>
+          <button class:on={s.viewMode === 'list'} title="Details view" onclick={() => (s.viewMode = 'list')}><Icon name="list" size={15} /></button>
+        </div>
       </div>
-      <button class="btn ghost" onclick={async () => doImport(await pickFolder())}><Icon name="folder" size={15} /> Add folder</button>
-      <button class="btn" onclick={async () => doImport(await pickFiles())}><Icon name="plus" size={15} /> Add files</button>
+      <div class="actions">
+        {#if app.books.length}
+          <button class="icon-btn" class:on={selectMode} title="Select documents" aria-label="Select documents" aria-pressed={selectMode}
+            onclick={() => (selectMode ? exitSelect() : (selectMode = true))}><Icon name="select" size={16} /></button>
+        {/if}
+        {#if !isAndroid}
+          <button class="btn ghost" title="Add folder" onclick={async () => doImport(await pickFolder())}><Icon name="folder" size={15} /> <span class="lbl">Add folder</span></button>
+        {/if}
+        <button class="btn" title="Add files" onclick={async () => doImport(await pickFiles())}><Icon name="plus" size={15} /> <span class="lbl">Add files</span></button>
+      </div>
+      <div class="break"></div>
     </header>
 
-    {#if selected.size}
-      <div class="selbar">
-        <span>{selected.size} selected</span>
-        <button class="icon-btn" onclick={(e) => bookMenu(e, app.books.find((b) => selected.has(b.id))!)}><Icon name="tag" size={15} /> Categorize…</button>
-        <button class="icon-btn" onclick={() => removeBooks([...selected])}><Icon name="trash" size={15} /> Remove</button>
-        <button class="icon-btn" onclick={() => (selected = new Set())}><Icon name="x" size={15} /> Clear</button>
+    {#if selectMode || selected.size}
+      {@const first = app.books.find((b) => selected.has(b.id))}
+      <div class="selbar" role="toolbar" aria-label="Selection">
+        <button class="icon-btn" title="Done" aria-label="Leave selection" onclick={exitSelect}><Icon name="x" size={16} /></button>
+        <span class="count">{selected.size ? `${selected.size} selected` : 'Tap documents to select'}</span>
+        <button class="icon-btn" class:on={allSelected} title={allSelected ? 'Deselect all' : 'Select all in this view'} onclick={selectAll}>
+          <Icon name="selectAll" size={16} /> <span class="lbl">{allSelected ? 'None' : 'All'}</span>
+        </button>
+        <button class="icon-btn" title="Categories" disabled={!selected.size} onclick={categorizeMenu}><Icon name="tag" size={16} /> <span class="lbl">Categorize</span></button>
+        <button class="icon-btn" title="Remove from library" disabled={!selected.size} onclick={() => removeBooks([...selected])}><Icon name="trash" size={16} /> <span class="lbl">Remove</span></button>
+        <button class="icon-btn" title="More" aria-label="More actions" disabled={!first} onclick={(e) => first && bookMenu(below(e), first)}><Icon name="more" size={16} /></button>
       </div>
     {/if}
 
@@ -361,24 +509,29 @@
         <div class="welcome">
           <Icon name="book" size={44} />
           <h2>Your shelf is empty</h2>
-          <p>Add PDF, EPUB, MOBI, AZW3, FB2 or CBZ files.<br />You can also drop files anywhere in this window.</p>
+          <p>Add PDF, EPUB, MOBI, AZW3, FB2 or CBZ files.{#if !isTouchUI}<br />You can also drop files anywhere in this window.{/if}</p>
           <div class="row">
             <button class="btn" onclick={async () => doImport(await pickFiles())}><Icon name="plus" size={15} /> Add files</button>
-            <button class="btn ghost" onclick={async () => doImport(await pickFolder())}><Icon name="folder" size={15} /> Add a folder</button>
+            {#if !isAndroid}
+              <button class="btn ghost" onclick={async () => doImport(await pickFolder())}><Icon name="folder" size={15} /> Add a folder</button>
+            {/if}
           </div>
         </div>
       {:else if !filtered.length}
-        <div class="empty">{query ? 'No documents match your search.' : filter.kind === 'cat' ? 'No documents in this category yet. Drag books onto the category or right‑click a book.' : 'Nothing here yet.'}</div>
+        <div class="empty">{query ? 'No documents match your search.' : filter.kind === 'cat' ? (isTouchUI ? 'No documents in this category yet. Long‑press a book in All documents to select it, then tap Categorize.' : 'No documents in this category yet. Drag books onto the category or right‑click a book.') : 'Nothing here yet.'}</div>
       {:else if s.viewMode === 'grid'}
-        <div class="grid" style:--w="{s.gridSize}px">
+        <div class="grid" class:selecting={selectMode} style:--w="{s.gridSize}px">
           {#each filtered as b (b.id)}
             <button class="card" class:sel={selected.has(b.id)} class:missing={b.missing}
-              draggable="true" ondragstart={(e) => onDragStart(e, b)}
-              onclick={(e) => onItemClick(e, b)} oncontextmenu={(e) => bookMenu(e, b)}
-              title="{b.title}{b.author ? ' — ' + b.author : ''}">
+              draggable={!isTouchUI} ondragstart={(e) => onDragStart(e, b)}
+              onpointerdown={(e) => onItemPointerDown(e, b)} onpointermove={onItemPointerMove}
+              onpointerup={cancelPress} onpointercancel={cancelPress} onpointerleave={cancelPress}
+              onclick={(e) => onItemClick(e, b)} oncontextmenu={(e) => onItemContext(e, b)}
+              title={isTouchUI ? undefined : `${b.title}${b.author ? ' — ' + b.author : ''}`}
+              aria-pressed={selectMode ? selected.has(b.id) : undefined}>
               <div class="cover">
                 {#if app.thumbs[b.id]}
-                  <img src={app.thumbs[b.id]} alt="" loading="lazy" draggable="false" />
+                  <img src={app.thumbs[b.id]} alt="" loading="lazy" decoding="async" draggable="false" />
                 {:else}
                   <div class="placeholder" style:--h={coverHue(b.id)}>
                     <span class="pt">{b.title}</span>
@@ -387,6 +540,7 @@
                 {/if}
                 <span class="badge">{FORMAT_LABEL[b.format]}</span>
                 {#if b.missing}<span class="warn" title="File missing"><Icon name="alert" size={14} /></span>{/if}
+                {#if selectMode}<span class="check" class:on={selected.has(b.id)}><Icon name="check" size={14} /></span>{/if}
                 {#if b.progress > 0}
                   <div class="bar"><div style:width="{Math.round(b.progress * 100)}%"></div></div>
                 {/if}
@@ -399,7 +553,7 @@
           {/each}
         </div>
       {:else}
-        <table class="table">
+        <table class="table" class:selecting={selectMode}>
           <thead>
             <tr>
               {#each columns as c}
@@ -413,12 +567,18 @@
           <tbody>
             {#each filtered as b (b.id)}
               <tr class:sel={selected.has(b.id)} class:missing={b.missing}
-                draggable="true" ondragstart={(e) => onDragStart(e, b)}
-                onclick={(e) => onItemClick(e, b)} oncontextmenu={(e) => bookMenu(e, b)}>
+                draggable={!isTouchUI} ondragstart={(e) => onDragStart(e, b)}
+                onpointerdown={(e) => onItemPointerDown(e, b)} onpointermove={onItemPointerMove}
+                onpointerup={cancelPress} onpointercancel={cancelPress} onpointerleave={cancelPress}
+                onclick={(e) => onItemClick(e, b)} oncontextmenu={(e) => onItemContext(e, b)}>
                 <td class="c-title">
                   <div class="name">
-                    {#if app.thumbs[b.id]}<img src={app.thumbs[b.id]} alt="" loading="lazy" draggable="false" />{:else}<span class="mini"><Icon name="file" size={14} /></span>{/if}
-                    <span>{b.title}</span>
+                    {#if selectMode}<span class="check" class:on={selected.has(b.id)}><Icon name="check" size={14} /></span>{/if}
+                    {#if app.thumbs[b.id]}<img src={app.thumbs[b.id]} alt="" loading="lazy" decoding="async" draggable="false" />{:else}<span class="mini"><Icon name="file" size={14} /></span>{/if}
+                    <span class="nm">
+                      <span class="nt">{b.title}</span>
+                      <small class="sub">{[b.author, FORMAT_LABEL[b.format], b.progress > 0 ? Math.round(b.progress * 100) + '%' : ''].filter(Boolean).join(' · ')}</small>
+                    </span>
                     {#if b.categories.length}
                       <span class="chips">
                         {#each b.categories as cid}{@const c = app.categories.find((x) => x.id === cid)}{#if c}<span class="chip">{c.name}</span>{/if}{/each}
@@ -482,10 +642,11 @@
   .nav-item span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nav-item em { font-style: normal; font-size: 12px; color: var(--muted); }
   .nav-item :global(svg) { color: var(--muted); flex: none; }
-  .nav-item:hover { background: var(--hover); }
+  @media (hover: hover) { .nav-item:hover { background: var(--hover); } }
+  .nav-item:active { background: var(--hover); }
   .nav-item.on { background: var(--active); }
-  .nav-item.on :global(svg) { color: var(--accent); }
-  .nav-item.drop { outline: 2px dashed var(--accent); background: var(--accent-soft); }
+  .nav-item.on :global(svg) { color: var(--accent-ink); }
+  .nav-item.drop { outline: 2px dashed var(--accent-ink); background: var(--accent-soft); }
   .cat-input { margin: 2px 0; padding: 5px 9px; }
   .hint { font-size: 12px; color: var(--muted); padding: 4px 10px; margin: 0; line-height: 1.5; }
   .nav-foot { padding-top: 10px; display: flex; justify-content: center; align-items: center; gap: 6px; }
@@ -493,23 +654,29 @@
   .content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .toolbar {
     display: flex; align-items: center; gap: 8px;
+    flex-wrap: wrap; /* narrow windows: wrap instead of cutting off buttons */
     padding: 12px 20px; border-bottom: 1px solid var(--border);
   }
-  h1 { font-size: 17px; font-weight: 600; margin: 0 10px 0 0; white-space: nowrap; }
+  h1 { font-size: 17px; font-weight: 600; margin: 0 10px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .search { display: flex; align-items: center; gap: 6px; position: relative; color: var(--muted); }
-  .search :global(svg) { position: absolute; left: 9px; }
+  .search :global(svg) { position: absolute; left: 9px; pointer-events: none; }
   .search input { padding-left: 30px; width: 240px; }
   .spacer { flex: 1; }
+  .view-tools, .actions { display: flex; align-items: center; gap: 8px; }
+  .menu-btn, .narrow-only, .break { display: none; }
   select { padding: 4px 6px; height: 30px; }
   .size-range { width: 80px; accent-color: var(--accent); padding: 0; border: none; background: none; }
 
   .selbar {
-    display: flex; align-items: center; gap: 6px; padding: 6px 20px;
+    display: flex; align-items: center; gap: 4px; padding: 5px 14px;
     background: var(--accent-soft); border-bottom: 1px solid var(--border); font-size: 13px;
   }
-  .selbar span { margin-right: 8px; font-weight: 500; }
+  .selbar .count { flex: 1; min-width: 0; margin: 0 6px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .selbar .icon-btn { color: var(--text); }
+  .selbar .icon-btn.on { background: var(--surface); }
 
-  .scroller { flex: 1; overflow: auto; }
+  .scroller { flex: 1; overflow: auto; overscroll-behavior: contain; }
+  .scrim { display: none; }
 
   .welcome { display: flex; flex-direction: column; align-items: center; padding: 12vh 20px; color: var(--muted); text-align: center; }
   .welcome h2 { color: var(--text); font-weight: 600; margin: 14px 0 6px; }
@@ -522,8 +689,13 @@
     gap: 22px 18px;
     padding: 20px;
   }
-  .card { display: flex; flex-direction: column; text-align: left; border-radius: 8px; padding: 6px; }
-  .card:hover { background: var(--hover); }
+  .card {
+    display: flex; flex-direction: column; text-align: left; border-radius: 8px; padding: 6px;
+    -webkit-touch-callout: none; touch-action: manipulation;
+    transition: transform 0.12s;
+  }
+  @media (hover: hover) { .card:hover { background: var(--hover); } }
+  .card:active { transform: scale(0.98); }
   .card.sel { background: var(--accent-soft); outline: 2px solid var(--accent); }
   .card.missing { opacity: 0.5; }
   .cover {
@@ -533,13 +705,13 @@
   .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .placeholder {
     height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 10px; padding: 16px 14px;
-    background: linear-gradient(165deg, hsl(var(--h) 32% 82%), hsl(calc(var(--h) + 25) 28% 70%));
-    color: hsl(var(--h) 25% 22%); text-align: center; overflow: hidden; word-break: break-word;
-    border-left: 6px solid hsl(var(--h) 25% 58%);
+    background: linear-gradient(165deg, hsl(var(--h) 70% 90%), hsl(calc(var(--h) + 8) 62% 78%));
+    color: hsl(var(--h) 35% 18%); text-align: center; overflow: hidden; word-break: break-word;
+    border-left: 6px solid hsl(var(--h) 55% 62%);
   }
   :global([data-theme='dark']) .placeholder {
-    background: linear-gradient(165deg, hsl(var(--h) 18% 34%), hsl(calc(var(--h) + 25) 16% 26%));
-    color: hsl(var(--h) 25% 88%); border-left-color: hsl(var(--h) 20% 45%);
+    background: linear-gradient(165deg, hsl(var(--h) 22% 27%), hsl(calc(var(--h) + 8) 18% 19%));
+    color: hsl(var(--h) 45% 86%); border-left-color: hsl(var(--h) 50% 50%);
   }
   .pt { font-family: Georgia, 'Times New Roman', serif; font-weight: 600; font-size: 14px; line-height: 1.25;
     display: -webkit-box; -webkit-line-clamp: 5; line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
@@ -548,6 +720,14 @@
     position: absolute; top: 6px; right: 6px; font-size: 10px; font-weight: 600; letter-spacing: 0.03em;
     background: rgb(0 0 0 / 0.5); color: #fff; padding: 1px 6px; border-radius: 4px;
   }
+  .check {
+    display: flex; align-items: center; justify-content: center; flex: none;
+    width: 24px; height: 24px; border-radius: 50%; color: transparent;
+    background: rgb(255 255 255 / 0.85); border: 2px solid rgb(0 0 0 / 0.35);
+  }
+  .check.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .cover .check { position: absolute; top: 6px; left: 6px; box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); }
+  .grid.selecting .card:not(.sel) .cover img, .grid.selecting .card:not(.sel) .placeholder { opacity: 0.85; }
   .warn { position: absolute; top: 6px; left: 6px; color: #fff; background: var(--danger); border-radius: 4px; padding: 2px; display: flex; }
   .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgb(0 0 0 / 0.2); }
   .bar div { height: 100%; background: var(--accent); }
@@ -565,17 +745,20 @@
   th:first-child, td:first-child { padding-left: 20px; }
   .arrow { font-size: 9px; margin-left: 4px; }
   td { padding: 6px 10px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); white-space: nowrap; }
-  tr:hover td { background: var(--hover); }
+  @media (hover: hover) { tr:hover td { background: var(--hover); } }
+  tbody tr { -webkit-touch-callout: none; }
   tr.sel td { background: var(--accent-soft); }
   tr.missing { opacity: 0.5; }
   .c-title { width: 40%; max-width: 0; }
   .c-author { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
   .name { display: flex; align-items: center; gap: 10px; overflow: hidden; }
-  .name > span:not(.mini):not(.chips) { overflow: hidden; text-overflow: ellipsis; }
+  .nm { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+  .nt { overflow: hidden; text-overflow: ellipsis; }
+  .sub { display: none; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
   .name img { width: 22px; height: 30px; object-fit: cover; border-radius: 2px; flex: none; }
   .mini { width: 22px; height: 30px; display: flex; align-items: center; justify-content: center; background: var(--hover); border-radius: 2px; flex: none; color: var(--muted); }
   .chips { display: flex; gap: 4px; flex: none; }
-  .chip { font-size: 11px; background: var(--accent-soft); color: var(--accent); padding: 0 6px; border-radius: 9px; }
+  .chip { font-size: 11px; background: var(--accent-soft); color: var(--accent-ink); padding: 0 6px; border-radius: 9px; }
   .fmt { font-size: 11px; font-weight: 600; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }
   .c-progress { width: 120px; }
   .c-progress small { color: var(--muted); }
@@ -588,10 +771,72 @@
     background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow);
     padding: 8px 16px; border-radius: 20px; font-size: 13px; z-index: 50;
   }
+  /* ---- narrow windows, phones and portrait tablets ---- */
+  @media (max-width: 900px) {
+    /* the categories become a drawer */
+    .nav {
+      position: fixed; z-index: 40; top: 0; bottom: 0; left: 0;
+      width: min(300px, 85vw) !important; max-width: none;
+      transform: translateX(-104%); transition: transform 0.22s ease;
+      box-shadow: var(--shadow); border-right: none;
+    }
+    .nav.open { transform: none; }
+    .scrim { display: block; position: fixed; inset: 0; z-index: 39; background: rgb(0 0 0 / 0.28); }
+    .menu-btn { display: inline-flex; margin-left: -6px; }
+
+    /* toolbar: [☰ title … select add] / [search … sort view] */
+    .toolbar { padding: 8px 12px; gap: 6px 6px; }
+    h1 { flex: 1 1 0; order: 0; margin: 0; }
+    .actions { order: 1; gap: 6px; }
+    .break { display: block; order: 2; flex-basis: 100%; height: 0; }
+    .search { order: 3; flex: 1 1 160px; }
+    .search input { width: 100%; }
+    .spacer { display: none; }
+    .view-tools { order: 4; gap: 6px; }
+    .wide-only { display: none; }
+    .narrow-only { display: inline-flex; }
+    .selbar { padding: 4px 8px; }
+
+    .grid {
+      grid-template-columns: repeat(auto-fill, minmax(min(var(--w), calc(50% - 6px)), 1fr));
+      gap: 16px 10px; padding: 12px;
+    }
+    .card { padding: 4px; }
+  }
+  @media (max-width: 600px) {
+    .actions .lbl, .selbar .lbl { display: none; }
+    .actions .btn { padding: 0 11px; }
+    /* list view: title, with author/format/progress underneath */
+    .c-author, .c-format, .c-progress, .c-size, .c-date { display: none; }
+    .c-title { width: auto; max-width: none; }
+    th:first-child, td:first-child { padding-left: 12px; }
+    td { padding: 8px 12px; }
+    .sub { display: block; }
+    .chips { display: none; }
+    .name img, .mini { width: 30px; height: 42px; }
+  }
+  @media (pointer: coarse) {
+    h1 { font-size: 19px; }
+    .nav { padding-top: 18px; }
+    .nav-item { padding: 11px 12px; gap: 12px; font-size: 15px; border-radius: 10px; }
+    .section-head { padding-top: 22px; font-size: 12px; }
+    .icon-btn.small { height: 34px; min-width: 34px; }
+    .cat-input { padding: 9px 12px; }
+    select { height: 42px; }
+    .check { width: 26px; height: 26px; }
+    .t { font-size: 14px; }
+    .a { font-size: 13px; }
+    .pt { font-size: 15px; }
+    .badge { font-size: 11px; }
+    .bar { height: 5px; }
+    td { padding-top: 9px; padding-bottom: 9px; }
+    .toast { bottom: 24px; font-size: 14px; padding: 10px 18px; }
+  }
+
   .dropzone {
     position: fixed; inset: 10px; z-index: 60; pointer-events: none;
-    border: 2px dashed var(--accent); border-radius: 14px;
+    border: 2px dashed var(--accent-ink); border-radius: 14px;
     background: color-mix(in srgb, var(--accent-soft) 70%, transparent);
-    display: flex; align-items: center; justify-content: center; color: var(--accent); text-align: center;
+    display: flex; align-items: center; justify-content: center; color: var(--accent-ink); text-align: center;
   }
 </style>

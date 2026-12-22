@@ -5,3 +5,8 @@ src-tauri/target/
 src-tauri/gen/schemas
 .DS_Store
 *.log
+
+# Android release signing key and its passwords: never commit
+android-signing/
+*.jks
+*.keystore

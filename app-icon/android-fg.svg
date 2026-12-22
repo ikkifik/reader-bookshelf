@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Android adaptive icon foreground layer: the book from icon.svg on a transparent
+       canvas, scaled to stay inside the launcher's safe zone (any mask shape). -->
+  <defs>
+    <linearGradient id="spineL" gradientUnits="userSpaceOnUse" x1="512" y1="0" x2="430" y2="0">
+      <stop offset="0" stop-color="#8a7a5c" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#8a7a5c" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="spineR" gradientUnits="userSpaceOnUse" x1="512" y1="0" x2="594" y2="0">
+      <stop offset="0" stop-color="#8a7a5c" stop-opacity=".26"/>
+      <stop offset="1" stop-color="#8a7a5c" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(512 512) scale(.66) translate(-512 -517)">
+    <ellipse cx="512" cy="744" rx="292" ry="20" fill="#5a3208" opacity=".28"/>
+    <path d="M512 366C436 326 318 316 208 346V714C318 686 436 696 512 736Z" fill="#d6cbb3"/>
+    <path d="M512 366C588 326 706 316 816 346V714C706 686 588 696 512 736Z" fill="#cbbfa5"/>
+    <path d="M512 346C440 306 324 296 222 322V694C324 668 440 678 512 718Z" fill="#f7f2e8"/>
+    <path d="M512 346C584 306 700 296 802 322V694C700 668 584 678 512 718Z" fill="#ece4d3"/>
+    <path d="M512 346C440 306 324 296 222 322V694C324 668 440 678 512 718Z" fill="url(#spineL)"/>
+    <path d="M512 346C584 306 700 296 802 322V694C700 668 584 678 512 718Z" fill="url(#spineR)"/>
+    <g stroke="#dcd2bf" stroke-width="14" stroke-linecap="round" fill="none">
+      <path d="M282 418H458M282 466H458M282 514H458M282 562H458M282 610H404"/>
+      <path d="M566 418H648M566 466H648M566 514H648M566 562H742M566 610H700" stroke="#d3c8b2"/>
+    </g>
+    <path d="M684 270H744V508L714 480L684 508Z" fill="#2b2824"/>
+    <path d="M684 270H744V292H684Z" fill="#1a1816"/>
+  </g>
+</svg>

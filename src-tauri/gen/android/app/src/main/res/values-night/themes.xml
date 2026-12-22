@@ -1,0 +1,6 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base application theme (system dark mode): the app's dark background color. -->
+    <style name="Theme.shelf_reader" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/shelf_bg_dark</item>
+    </style>
+</resources>

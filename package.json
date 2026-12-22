@@ -1,7 +1,7 @@
 {
   "name": "shelf-reader",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.4.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,6 +9,8 @@
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "tauri": "tauri",
+    "android:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android.ps1",
+    "icons": "tauri icon app-icon/manifest.json && node -e \"const fs=require('fs');fs.copyFileSync('app-icon/icon.svg','public/icon.svg');fs.rmSync('src-tauri/icons/ios',{recursive:true,force:true})\"",
     "postinstall": "patch-package && node scripts/copy-pdfjs-assets.mjs"
   },
   "devDependencies": {

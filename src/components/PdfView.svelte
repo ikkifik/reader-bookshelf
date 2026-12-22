@@ -4,6 +4,7 @@
   import type { Annotation, InkAnchor, Position } from '../lib/db'
   import { distanceToStroke, inkPath, simplify, type Tool } from '../lib/ink'
   import type { ReadyInfo, RelocateInfo, SelectionInfo } from '../lib/viewer'
+  import { isTouchUI } from '../lib/platform'
 
   export type Zoom = 'fit-width' | 'fit-page' | number
 
@@ -18,13 +19,15 @@
     onselect: (info: SelectionInfo | null) => void
     onannotationclick: (id: string, rect: DOMRect) => void
     onscale?: (scale: number) => void
+    /** Pinch-to-zoom asks the parent for a new zoom. */
+    onzoom?: (zoom: number) => void
     onerror: (msg: string) => void
     tool: Tool
     pen: { color: string; width: number; marker: boolean }
     oninkadd: (anchor: InkAnchor, color: string) => void
     onerase: (ids: string[]) => void
   }
-  let { file, initial, annotations, zoom, dim, onready, onrelocate, onselect, onannotationclick, onscale, onerror, tool, pen, oninkadd, onerase }: Props = $props()
+  let { file, initial, annotations, zoom, dim, onready, onrelocate, onselect, onannotationclick, onscale, onzoom, onerror, tool, pen, oninkadd, onerase }: Props = $props()
 
   interface PageState { num: number; w: number; h: number; state: 'idle' | 'busy' | 'done'; task?: any; textLayer?: any }
 
@@ -38,6 +41,72 @@
   const els: HTMLDivElement[] = $state([])
   const visible = new Set<number>()
   let io: IntersectionObserver | null = null
+  // Side padding: narrow on phones so the page gets the width.
+  let padX = $state(24)
+  // Canvas size cap: phones run out of memory on big canvases when zoomed in.
+  const MAX_CANVAS_PIXELS = isTouchUI ? 6e6 : 16e6
+
+  // ---------- pinch to zoom (touch) ----------
+  // While the fingers move, the whole view is scaled with a CSS transform
+  // (cheap); on release the pages are re-rendered once at the new zoom and the
+  // point that was under the fingers is scrolled back under them.
+  type Focus = { n: number; fx: number; fy: number; vx: number; vy: number }
+  let pinch: { d0: number; x0: number; y0: number; x: number; y: number; k: number; ox: number; oy: number; at: Omit<Focus, 'vx' | 'vy'> | null } | null = null
+  let focus: Focus | null = null
+  let pinched = false // this gesture became a pinch: its release is not a tap
+
+  function fingers(t: TouchList) {
+    const a = t[0], b = t[1]
+    return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) }
+  }
+
+  /** The page under a point, and where on it (0..1). */
+  function pageAt(cx: number, cy: number) {
+    if (!els.length) return null
+    const cr = container.getBoundingClientRect()
+    const y = container.scrollTop + cy - cr.top
+    let lo = 0, hi = els.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (els[mid].offsetTop <= y) lo = mid
+      else hi = mid - 1
+    }
+    const r = els[lo].getBoundingClientRect()
+    return { n: lo + 1, fx: (cx - r.left) / r.width, fy: (cy - r.top) / r.height }
+  }
+
+  function onTouchStart(e: TouchEvent) {
+    if (e.touches.length !== 2 || tool !== 'select' || !onzoom) return
+    const f = fingers(e.touches)
+    if (f.d < 10) return
+    pinched = true
+    const cr = container.getBoundingClientRect()
+    pinch = { d0: f.d, x0: f.x, y0: f.y, x: f.x, y: f.y, k: 1, ox: f.x - cr.left, oy: f.y - cr.top, at: pageAt(f.x, f.y) }
+  }
+
+  function onTouchMove(e: TouchEvent) {
+    if (!pinch || e.touches.length !== 2) return
+    e.preventDefault() // no two-finger scrolling while pinching
+    const f = fingers(e.touches)
+    pinch.k = Math.max(0.3, Math.min(5, (scale * f.d) / pinch.d0)) / scale
+    pinch.x = f.x
+    pinch.y = f.y
+    container.style.transformOrigin = `${pinch.ox}px ${pinch.oy}px`
+    container.style.transform = `translate(${f.x - pinch.x0}px, ${f.y - pinch.y0}px) scale(${pinch.k})`
+  }
+
+  function onTouchEnd(e: TouchEvent) {
+    if (!pinch || e.touches.length >= 2) return
+    const p = pinch
+    pinch = null
+    container.style.transform = ''
+    container.style.transformOrigin = ''
+    const z = Math.round(scale * p.k * 100) / 100
+    if (Math.abs(z - scale) < 0.01) return
+    const cr = container.getBoundingClientRect()
+    focus = p.at ? { ...p.at, vx: p.x - cr.left, vy: p.y - cr.top } : null
+    onzoom?.(z)
+  }
   let ro: ResizeObserver | null = null
 
   const highlightsByPage = $derived.by(() => {
@@ -149,6 +218,13 @@
     ro = new ResizeObserver(() => { if (typeof zoom === 'string') applyScale(computeScale()) })
     ro.observe(container)
 
+    // Not as Svelte attributes: those make touch listeners passive, and the
+    // pinch has to cancel two-finger scrolling.
+    container.addEventListener('touchstart', onTouchStart, { passive: true })
+    container.addEventListener('touchmove', onTouchMove, { passive: false })
+    container.addEventListener('touchend', onTouchEnd)
+    container.addEventListener('touchcancel', onTouchEnd)
+
     if (initial?.kind === 'pdf') scrollToPage(initial.page, initial.offset ?? 0)
     else report()
 
@@ -161,6 +237,7 @@
   })
 
   onDestroy(() => {
+    clearTimeout(settle)
     io?.disconnect()
     ro?.disconnect()
     doc?.loadingTask.destroy()
@@ -185,7 +262,8 @@
   function computeScale() {
     const p = pages[current - 1] ?? pages[0]
     if (!p || !container) return 1
-    const cw = container.clientWidth - 48
+    padX = container.clientWidth < 600 ? 8 : 24
+    const cw = container.clientWidth - 2 * padX
     if (zoom === 'fit-width') return Math.max(0.25, cw / p.w)
     if (zoom === 'fit-page') return Math.max(0.25, Math.min(cw / p.w, (container.clientHeight - 2 * GAP) / p.h))
     return zoom
@@ -197,6 +275,8 @@
   })
 
   async function applyScale(s: number) {
+    const f = focus
+    focus = null
     if (Math.abs(s - scale) < 0.001) return
     const keep = currentOffset()
     scale = s
@@ -204,7 +284,12 @@
     gen++
     for (const p of pages) if (p.state !== 'idle') releasePage(p.num)
     await tick()
-    scrollToPage(keep.page, keep.offset, false)
+    const el = f && els[f.n - 1]
+    if (f && el) {
+      // pinch: keep the point under the fingers where it was
+      container.scrollTop = el.offsetTop + f.fy * el.offsetHeight - f.vy
+      container.scrollLeft = el.offsetLeft + f.fx * el.offsetWidth - f.vx
+    } else scrollToPage(keep.page, keep.offset, false)
     for (const n of visible) renderPage(n)
   }
 
@@ -218,7 +303,7 @@
       const page = await doc.getPage(n)
       if (myGen !== gen || p.state !== 'busy') return
       const viewport = page.getViewport({ scale })
-      const dpr = Math.min(window.devicePixelRatio || 1, 2.5)
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5, Math.sqrt(MAX_CANVAS_PIXELS / (viewport.width * viewport.height)))
       const canvas = document.createElement('canvas')
       canvas.width = Math.floor(viewport.width * dpr)
       canvas.height = Math.floor(viewport.height * dpr)
@@ -334,8 +419,23 @@
 
   // ---------- selection & highlight hit-testing ----------
   let downAt: { x: number; y: number } | null = null
+  let pointer = 'mouse'
+  let settle: ReturnType<typeof setTimeout> | undefined
+
+  // Touch/pen: a long-press selection (and dragging its handles) ends in
+  // pointercancel, not pointerup, so watch the selection itself.
+  function onSelectionChange() {
+    if (pointer === 'mouse' || tool !== 'select') return
+    clearTimeout(settle)
+    settle = setTimeout(() => {
+      const sel = window.getSelection()
+      if (sel && !sel.isCollapsed && sel.rangeCount && container?.contains(sel.anchorNode)) handleSelection(sel)
+    }, 350)
+  }
 
   function onPointerDown(e: PointerEvent) {
+    pointer = e.pointerType
+    if (e.isPrimary) pinched = false
     if (tool !== 'select') return
     downAt = { x: e.clientX, y: e.clientY }
     const tl = (e.target as HTMLElement).closest('.textLayer')
@@ -354,7 +454,7 @@
         return
       }
       onselect(null)
-      if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < 4) hitTest(e)
+      if (!pinched && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 4) hitTest(e)
     }, 0)
   }
 
@@ -431,8 +531,9 @@
 </script>
 
 <svelte:window onpointerup={onPointerUp} />
+<svelte:document onselectionchange={onSelectionChange} />
 
-<div class="pdf" class:dim bind:this={container} onscroll={onScroll} onpointerdown={onPointerDown} role="document">
+<div class="pdf" class:dim bind:this={container} style:padding-left="{padX}px" style:padding-right="{padX}px" onscroll={onScroll} onpointerdown={onPointerDown} role="document">
   {#each pages as p (p.num)}
     <div class="page" data-page={p.num} bind:this={els[p.num - 1]}
       style:width="{Math.floor(p.w * scale)}px" style:height="{Math.floor(p.h * scale)}px"
@@ -476,6 +577,8 @@
     position: absolute; inset: 0; overflow: auto;
     background: var(--reader-bg);
     padding: 14px 24px 40vh; overflow-x: auto;
+    touch-action: pan-x pan-y; /* pinches are ours (see onTouchMove) */
+    overscroll-behavior: contain;
     display: flex; flex-direction: column; align-items: center;
   }
   .page {

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { dialog } from '../lib/dialog.svelte'
+  import { onBack } from '../lib/back'
   let values = $state<Record<string, string>>({})
   let form: HTMLFormElement | undefined = $state()
 
@@ -8,6 +9,9 @@
     values = Object.fromEntries((c?.fields ?? []).map((f) => [f.key, f.value]))
     if (c && form) queueMicrotask(() => (form?.querySelector('input') ?? form?.querySelector<HTMLElement>('button[type=submit]'))?.focus())
   })
+
+  // Android Back cancels the dialog.
+  $effect(() => { if (dialog.current) return onBack(() => dialog.close(null)) })
 </script>
 
 {#if dialog.current}
@@ -38,6 +42,7 @@
   .scrim { position: fixed; inset: 0; z-index: 200; background: rgb(0 0 0 / 0.25); }
   .dlg {
     position: fixed; z-index: 201; left: 50%; top: 22%; transform: translateX(-50%);
+    max-height: calc(100vh - 40px); overflow-y: auto;
     width: min(420px, calc(100vw - 32px)); background: var(--surface); color: var(--text);
     border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); padding: 18px 20px 16px;
   }
@@ -46,5 +51,8 @@
   label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; font-size: 12px; color: var(--muted); }
   input { font-size: 14px; }
   .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
-  .btn.danger { background: var(--danger); }
+  .btn.danger { background: var(--danger); color: var(--surface); }
+  /* Phones in landscape: the keyboard leaves little room, so sit at the top. */
+  @media (max-height: 500px) { .dlg { top: 12px; } }
+  @media (pointer: coarse) { h3 { font-size: 17px; } label { font-size: 13px; } .row { gap: 10px; } }
 </style>

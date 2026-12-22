@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Android 13+ themed icon: single-color silhouette (the launcher tints it by alpha). -->
+  <defs>
+    <mask id="cut">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <g stroke="#000" stroke-width="16" stroke-linecap="round" fill="none">
+        <path d="M512 346V718"/>
+        <path d="M282 418H458M282 466H458M282 514H458M282 562H458M282 610H404"/>
+        <path d="M566 418H648M566 466H648M566 514H648M566 562H742M566 610H700"/>
+      </g>
+      <!-- bookmark: a ribbon-shaped cut-out in the right page -->
+      <path d="M684 270H744V508L714 480L684 508Z" fill="#000"/>
+    </mask>
+  </defs>
+  <g transform="translate(512 512) scale(.66) translate(-512 -517)" fill="#000">
+    <g mask="url(#cut)">
+      <path d="M512 366C436 326 318 316 208 346V714C318 686 436 696 512 736Z"/>
+      <path d="M512 366C588 326 706 316 816 346V714C706 686 588 696 512 736Z"/>
+      <path d="M512 346C440 306 324 296 222 322V694C324 668 440 678 512 718Z"/>
+      <path d="M512 346C584 306 700 296 802 322V694C700 668 584 678 512 718Z"/>
+    </g>
+  </g>
+</svg>

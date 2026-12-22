@@ -131,5 +131,5 @@
     clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
   }
   .n { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .th.on .n { color: var(--accent); font-weight: 600; }
+  .th.on .n { color: var(--accent-ink); font-weight: 600; }
 </style>

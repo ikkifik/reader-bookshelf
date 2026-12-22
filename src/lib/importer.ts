@@ -1,6 +1,6 @@
 // Turns picked files into library entries: metadata + thumbnail.
 import { db, uid, type Book, type Format } from './db'
-import { extOf, fileExists, importToLibrary, isTauri, loadBookFile, type PickedFile } from './platform'
+import { extOf, fileExists, importToLibrary, isSupported, isTauri, loadBookFile, type PickedFile } from './platform'
 import * as pdfMod from './pdf'
 import * as foliateMod from './foliate'
 
@@ -70,6 +70,11 @@ export async function importFiles(
   const known = new Set(existing.flatMap((b) => [b.originalPath ?? b.path, `${b.fileName}:${b.size}`].filter(Boolean) as string[]))
   let done = 0
   for (const f of files) {
+    if (!isSupported(f.name)) {
+      result.failed.push({ name: f.name, reason: 'Unsupported file type' })
+      onProgress?.(++done, files.length)
+      continue
+    }
     const key = f.path ?? `${f.name}:${f.size}`
     if (known.has(key) || known.has(`${f.name}:${f.size}`)) { result.skipped++; onProgress?.(++done, files.length); continue }
     known.add(key)

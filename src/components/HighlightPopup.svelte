@@ -24,8 +24,16 @@
     editing // re-measure when the note editor opens
     if (!el) return
     const w = el.offsetWidth, h = el.offsetHeight
-    let top = rect.top - h - 10
-    if (top < 8) top = rect.bottom + 10
+    let top: number
+    if (matchMedia('(hover: none)').matches) {
+      // Touch: the system's Copy/Share bar sits above the selection and its
+      // handles hang below it, so go below the handles (or above if no room).
+      top = rect.bottom + 40
+      if (top + h > innerHeight - 8) top = rect.top - h - 64
+    } else {
+      top = rect.top - h - 10
+      if (top < 8) top = rect.bottom + 10
+    }
     const left = Math.max(8, Math.min(innerWidth - w - 8, rect.left + rect.width / 2 - w / 2))
     pos = { left, top: Math.min(top, innerHeight - h - 8) }
   })
@@ -72,4 +80,12 @@
   textarea { width: 100%; resize: vertical; font-size: 13px; }
   .note-actions { display: flex; justify-content: flex-end; gap: 6px; }
   .btn.sm { height: 26px; padding: 0 10px; font-size: 12px; }
+  @media (hover: none) { .sw:hover { transform: none; } }
+  @media (pointer: coarse) {
+    .hp { max-width: calc(100vw - 16px); padding: 8px; gap: 6px; justify-content: center; }
+    .colors { gap: 8px; flex-wrap: wrap; justify-content: center; }
+    .sw { width: 32px; height: 32px; border-width: 3px; }
+    textarea { font-size: 16px; }
+    .btn.sm { height: 38px; padding: 0 16px; font-size: 14px; }
+  }
 </style>

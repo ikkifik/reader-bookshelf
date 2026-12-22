@@ -155,7 +155,16 @@
     const { doc, index } = e.detail
     doc.addEventListener('keydown', onkey)
     doc.addEventListener('pointerup', () => setTimeout(() => checkSelection(doc, index), 0))
-    doc.addEventListener('pointerdown', () => onselect(null))
+    let pointer = 'mouse'
+    doc.addEventListener('pointerdown', (e: PointerEvent) => { pointer = e.pointerType; onselect(null) })
+    // Touch/pen: a long-press selection (and dragging its handles) ends in
+    // pointercancel, not pointerup, so watch the selection itself.
+    let settle: ReturnType<typeof setTimeout> | undefined
+    doc.addEventListener('selectionchange', () => {
+      if (pointer === 'mouse') return
+      clearTimeout(settle)
+      settle = setTimeout(() => checkSelection(doc, index), 350)
+    })
   }
 
   function checkSelection(doc: Document, index: number) {
