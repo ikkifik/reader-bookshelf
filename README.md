@@ -49,3 +49,7 @@ npm run check        # type-check
 ```
 
 Build each platform's installer on that platform (or in CI, for example with `tauri-apps/tauri-action`).
+
+## Future Update (TO-DO)
+- [ ] Add mobile support, especially for tablet.
+- [ ] xxxx
