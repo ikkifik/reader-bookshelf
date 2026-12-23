@@ -11,6 +11,16 @@ The version is kept in sync in `package.json`, `src-tauri/tauri.conf.json` and `
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-23
+
+### Added
+- **Back up library:** the new **Library** button in the sidebar footer (the box icon next to the theme switch) saves the whole library into a new `Shelf Reader backup <date>` folder wherever you choose. Every category becomes a folder holding copies of its books, so the backup is easy to browse without the app. A book in several categories is copied into each one, and books without a category sit at the top. `shelf-reader-backup.json` next to them keeps the categories, reading positions, highlights, bookmarks, drawings and custom covers. Works on desktop, on Android, and in Chromium browsers.
+- **Restore from a backup:** pick a backup folder (from the Library menu, or with **Add folder**). The books are imported, and the app offers to restore their categories, positions, highlights, bookmarks, drawings and covers exactly. Books already in the library are matched instead of duplicated, and restoring the same backup twice doesn't double anything.
+- **Reset library:** deletes every book with its highlights, bookmarks, drawings, positions and covers, plus all categories. You type `RESET` to confirm. Original files are never touched, and settings such as the theme are kept. On desktop this also empties the app's library folder.
+
+### Fixed
+- Importing the same file twice in one go (for example from two folders) no longer adds it twice on desktop.
+
 ## [0.7.1] - 2026-12-23
 
 ### Changed

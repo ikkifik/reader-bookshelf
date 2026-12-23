@@ -78,6 +78,7 @@ export async function importFiles(
     const key = f.path ?? `${f.name}:${f.size}`
     if (known.has(key) || known.has(`${f.name}:${f.size}`)) { result.skipped++; onProgress?.(++done, files.length); continue }
     known.add(key)
+    known.add(`${f.name}:${f.size}`) // the same book twice in one import (e.g. a backup with it in two categories)
     const format = formatFor(f.name)
     const book: Book = {
       id: uid(),

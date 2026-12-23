@@ -1,8 +1,10 @@
+use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 #[cfg(desktop)]
 use std::process::Command;
-use tauri::{AppHandle, Manager};
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager, State};
 
 /// `<app data dir>/library`: imported documents are copied here so the app
 /// owns its files (drawings and highlights never depend on the original).
@@ -78,6 +80,101 @@ fn remove_from_library(app: AppHandle, path: String) -> Result<(), String> {
     fs::remove_file(&p).map_err(|e| e.to_string())
 }
 
+/// Delete every file in the library folder (Reset library). Only the app's own
+/// copies live there; originals elsewhere are never touched.
+#[tauri::command]
+fn clear_library(app: AppHandle) -> Result<(), String> {
+    let dir = library_dir(&app)?;
+    for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
+        let p = entry.map_err(|e| e.to_string())?.path();
+        if p.is_file() {
+            fs::remove_file(&p).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+// ---------- backups ----------
+
+/// Backup folders created by `export_begin` in this session: the only places
+/// `export_copy` and `export_write_text` may write to.
+#[derive(Default)]
+struct ExportDirs(Mutex<HashSet<PathBuf>>);
+
+/// A relative path made only of normal components (no `..`, root or drive).
+fn safe_rel(rel: &str) -> Result<PathBuf, String> {
+    let mut out = PathBuf::new();
+    for c in Path::new(rel).components() {
+        match c {
+            Component::Normal(s) => out.push(s),
+            _ => return Err(format!("invalid path: {rel}")),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        return Err("empty path".into());
+    }
+    Ok(out)
+}
+
+/// Create a new backup folder `<dest>/<name>` (or `<name> (2)`, …) and return it.
+#[tauri::command]
+fn export_begin(dirs: State<ExportDirs>, dest: String, name: String) -> Result<String, String> {
+    let base = PathBuf::from(&dest);
+    if !base.is_dir() {
+        return Err(format!("folder not found: {dest}"));
+    }
+    let name = safe_rel(&name)?;
+    if name.components().count() != 1 {
+        return Err("invalid folder name".into());
+    }
+    let name = name.to_string_lossy().into_owned();
+    let mut dir = base.join(&name);
+    let mut n = 2;
+    while dir.exists() {
+        dir = base.join(format!("{name} ({n})"));
+        n += 1;
+    }
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = dir.canonicalize().map_err(|e| e.to_string())?;
+    dirs.0.lock().map_err(|e| e.to_string())?.insert(dir.clone());
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+/// `<dir>/<rel>`, checked: `dir` came from `export_begin`, nothing is overwritten.
+fn export_target(dirs: &ExportDirs, dir: &str, rel: &str) -> Result<PathBuf, String> {
+    let d = PathBuf::from(dir);
+    if !dirs.0.lock().map_err(|e| e.to_string())?.contains(&d) {
+        return Err("not a backup folder".into());
+    }
+    let target = d.join(safe_rel(rel)?);
+    if target.exists() {
+        return Err(format!("already exists: {rel}"));
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    Ok(target)
+}
+
+/// Copy a library document into a backup folder.
+#[tauri::command]
+fn export_copy(app: AppHandle, dirs: State<ExportDirs>, dir: String, src: String, rel: String) -> Result<(), String> {
+    let lib = library_dir(&app)?;
+    let src_path = PathBuf::from(&src);
+    if !is_inside(&lib, &src_path) {
+        return Err("the document is not in the library folder".into());
+    }
+    let target = export_target(&dirs, &dir, &rel)?;
+    fs::copy(&src_path, &target).map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Write a text file (the backup manifest) into a backup folder.
+#[tauri::command]
+fn export_write_text(dirs: State<ExportDirs>, dir: String, rel: String, text: String) -> Result<(), String> {
+    let target = export_target(&dirs, &dir, &rel)?;
+    fs::write(&target, text).map_err(|e| e.to_string())
+}
+
 /// Mobile has no file manager to reveal files in (the UI hides this action).
 #[cfg(mobile)]
 #[tauri::command]
@@ -136,10 +233,15 @@ pub fn run() {
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_opener::init());
     builder
+        .manage(ExportDirs::default())
         .invoke_handler(tauri::generate_handler![
             get_library_dir,
             import_to_library,
             remove_from_library,
+            clear_library,
+            export_begin,
+            export_copy,
+            export_write_text,
             reveal_in_folder,
             open_url
         ])

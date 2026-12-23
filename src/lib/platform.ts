@@ -1,5 +1,5 @@
 // Abstraction over file access: native (Tauri) or browser fallback.
-import { db } from './db'
+import { db, type Book } from './db'
 
 export const isTauri = '__TAURI_INTERNALS__' in window
 
@@ -27,6 +27,8 @@ export interface PickedFile {
   /** Folder import only: the first-level subfolder of the picked folder that holds this file,
    *  or the picked folder's own name for files directly inside it. Used to sort books into categories. */
   folder?: string
+  /** Folder import only: '/'-separated path inside the picked folder ("Sub/name.pdf"). */
+  relPath?: string
 }
 
 export function extOf(name: string) {
@@ -68,89 +70,230 @@ export async function pickFiles(): Promise<PickedFile[]> {
   })
 }
 
+/** The file a backup folder carries its categories, annotations and positions in (see backup.ts). */
+export const BACKUP_MANIFEST = 'shelf-reader-backup.json'
+
+export interface FolderPick {
+  files: PickedFile[]
+  /** Text of the backup manifest when the picked folder is a Shelf Reader backup. */
+  backup?: string
+}
+
+const isManifest = (name: string) => name.toLowerCase() === BACKUP_MANIFEST
+
 /** Ask for a folder and return every supported document inside it (recursive).
  *  Each file is tagged with the first-level subfolder it sits under, or with the
- *  picked folder's name when it sits directly in it (`folder`). */
-export async function pickFolder(): Promise<PickedFile[]> {
+ *  picked folder's name when it sits directly in it (`folder`), and with its path
+ *  inside the picked folder (`relPath`). */
+export async function pickFolder(): Promise<FolderPick> {
   if (isAndroid) return pickFolderAndroid()
   if (isDesktop) {
     const { open } = await import('@tauri-apps/plugin-dialog')
-    const { readDir, stat } = await import('@tauri-apps/plugin-fs')
+    const { readDir, readFile, stat } = await import('@tauri-apps/plugin-fs')
     const { join } = await import('@tauri-apps/api/path')
     const dir = await open({ directory: true })
-    if (!dir || Array.isArray(dir)) return []
+    if (!dir || Array.isArray(dir)) return { files: [] }
     const out: PickedFile[] = []
-    const walk = async (d: string, depth: number, folder?: string) => {
+    let backup: string | undefined
+    const walk = async (d: string, depth: number, rel: string, folder?: string) => {
       if (depth > 6) return
       for (const entry of await readDir(d).catch(() => [])) {
         if (entry.name.startsWith('.')) continue
         const full = await join(d, entry.name)
-        if (entry.isDirectory) await walk(full, depth + 1, folder ?? entry.name)
+        if (entry.isDirectory) await walk(full, depth + 1, rel + entry.name + '/', folder ?? entry.name)
         else if (entry.isFile && isSupported(entry.name)) {
           const size = (await stat(full).catch(() => ({ size: 0 }))).size
-          out.push({ name: entry.name, path: full, size, folder })
+          out.push({ name: entry.name, path: full, size, folder, relPath: rel + entry.name })
+        } else if (entry.isFile && depth === 0 && isManifest(entry.name)) {
+          backup = await readFile(full).then((b) => new TextDecoder().decode(b)).catch(() => undefined)
         }
       }
     }
-    await walk(dir, 0)
+    await walk(dir, 0, '')
     const root = dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || undefined
-    return out.map((f) => ({ ...f, folder: f.folder ?? root }))
+    return { files: out.map((f) => ({ ...f, folder: f.folder ?? root })), backup }
   }
   return new Promise((resolve) => {
     const input = document.createElement('input')
     input.type = 'file'
     input.webkitdirectory = true
-    input.onchange = () =>
-      resolve([...(input.files ?? [])].filter((f) => isSupported(f.name))
-        .map((file) => {
-          // webkitRelativePath is "picked/sub/…/name.pdf": the second part is the first-level subfolder.
-          const parts = (file.webkitRelativePath || '').split('/')
-          return { name: file.name, size: file.size, file, folder: parts.length > 2 ? parts[1] : parts.length > 1 ? parts[0] : undefined }
-        }))
+    input.onchange = async () => {
+      const all = [...(input.files ?? [])]
+      // webkitRelativePath is "picked/sub/…/name.pdf": the second part is the first-level subfolder.
+      const partsOf = (f: File) => (f.webkitRelativePath || f.name).split('/')
+      const manifest = all.find((f) => { const p = partsOf(f); return p.length === 2 && isManifest(p[1]) })
+      resolve({
+        files: all.filter((f) => isSupported(f.name)).map((file) => {
+          const parts = partsOf(file)
+          return {
+            name: file.name, size: file.size, file,
+            folder: parts.length > 2 ? parts[1] : parts.length > 1 ? parts[0] : undefined,
+            relPath: parts.slice(1).join('/') || file.name,
+          }
+        }),
+        backup: manifest ? await manifest.text().catch(() => undefined) : undefined,
+      })
+    }
     input.click()
   })
 }
 
-/** Native helper in MainActivity.kt (Android only). */
-interface FolderPickBridge {
+/** Native helpers in MainActivity.kt (Android only). */
+interface AndroidBridge {
   armFolderPick(extensions: string): void
   takeFolderPick(): string
+  backupBegin(name: string): void
+  backupOpen(rel: string): number
+  backupWrite(handle: number, base64: string): boolean
+  backupClose(handle: number): boolean
+  backupEnd(): void
 }
+const androidBridge = () => (window as unknown as { ShelfAndroid?: AndroidBridge }).ShelfAndroid
 
 /**
  * Android: the webview ignores `webkitdirectory`, so MainActivity swaps the next
  * file chooser for the system folder picker, walks the folder and returns its
- * documents as a normal multi-file selection. Their folders come separately, in
- * the same order, from `takeFolderPick()`.
+ * documents as a normal multi-file selection. Their folders and relative paths
+ * (and the backup manifest, if any) come separately, in the same order, from
+ * `takeFolderPick()`.
  */
-function pickFolderAndroid(): Promise<PickedFile[]> {
-  const bridge = (window as unknown as { ShelfAndroid?: FolderPickBridge }).ShelfAndroid
-  if (!bridge) return Promise.resolve([])
+function pickFolderAndroid(): Promise<FolderPick> {
+  const bridge = androidBridge()
+  if (!bridge) return Promise.resolve({ files: [] })
+  type Info = { files: { name: string; folder: string | null; rel: string }[]; backup?: string }
   return new Promise((resolve) => {
     const input = document.createElement('input')
     input.type = 'file'
     input.multiple = true
-    const info = (): { name: string; folder: string | null }[] => {
-      try { return JSON.parse(bridge.takeFolderPick()) } catch { return [] }
+    const info = (): Info => {
+      try { return JSON.parse(bridge.takeFolderPick()) } catch { return { files: [] } }
     }
     input.onchange = () => {
-      const meta = info()
+      const { files: meta, backup } = info()
       const used = new Set<number>()
-      const folderOf = (file: File, i: number) => {
+      const metaOf = (file: File, i: number) => {
         // Same order as the native list; fall back to the first unused entry with that name.
         const j = meta[i]?.name === file.name && !used.has(i) ? i : meta.findIndex((m, k) => !used.has(k) && m.name === file.name)
         if (j < 0) return undefined
         used.add(j)
-        return meta[j].folder ?? undefined
+        return meta[j]
       }
-      resolve([...(input.files ?? [])]
-        .map((file, i) => ({ name: file.name, size: file.size, file, folder: folderOf(file, i) }))
-        .filter((f) => isSupported(f.name)))
+      resolve({
+        files: [...(input.files ?? [])]
+          .map((file, i) => {
+            const m = metaOf(file, i)
+            return { name: file.name, size: file.size, file, folder: m?.folder ?? undefined, relPath: m?.rel }
+          })
+          .filter((f) => isSupported(f.name)),
+        backup,
+      })
     }
-    input.addEventListener('cancel', () => { info(); resolve([]) })
+    input.addEventListener('cancel', () => { info(); resolve({ files: [] }) })
     bridge.armFolderPick(SUPPORTED_EXT.join(','))
     input.click()
   })
+}
+
+// ---------- backups ----------
+
+/** Where a backup is written. Paths are '/'-separated and relative to the new backup folder. */
+export interface BackupTarget {
+  /** Human-readable place of the backup folder, for the final message. */
+  location: string
+  writeBook(book: Book, rel: string): Promise<void>
+  writeText(rel: string, text: string): Promise<void>
+  close(): Promise<void>
+}
+
+/** Ask where to save a backup and create the folder `name` there. Null if cancelled.
+ *  Throws if this runtime can't write folders (a browser without showDirectoryPicker). */
+export async function pickBackupTarget(name: string): Promise<BackupTarget | null> {
+  if (isDesktop) {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const { invoke } = await import('@tauri-apps/api/core')
+    const dest = await open({ directory: true, title: 'Choose where to save the backup' })
+    if (!dest || Array.isArray(dest)) return null
+    const dir = await invoke<string>('export_begin', { dest, name })
+    return {
+      location: dir.replace(/^\\\\\?\\/, ''), // drop Windows' \\?\ prefix
+      writeBook: async (book, rel) => {
+        if (!book.path) throw new Error('File not found')
+        await invoke('export_copy', { dir, src: book.path, rel })
+      },
+      writeText: async (rel, text) => { await invoke('export_write_text', { dir, rel, text }) },
+      close: async () => {},
+    }
+  }
+  if (isAndroid) {
+    const bridge = androidBridge()
+    if (!bridge) throw new Error('Backups are not available in this version of the app.')
+    const w = window as unknown as { __shelfBackupReady?: (loc: string | null) => void }
+    const location = await new Promise<string | null>((resolve) => {
+      w.__shelfBackupReady = (loc) => { delete w.__shelfBackupReady; resolve(loc) }
+      bridge.backupBegin(name)
+    })
+    if (!location) return null
+    const write = async (rel: string, blob: Blob) => {
+      const h = bridge.backupOpen(rel)
+      if (h < 0) throw new Error('Could not create the file')
+      let ok = false
+      try {
+        // Book bytes live in IndexedDB: stream them to the native side in base64 chunks.
+        const CHUNK = 3 * 1024 * 1024
+        for (let i = 0; i < blob.size; i += CHUNK) {
+          if (!bridge.backupWrite(h, await toBase64(blob.slice(i, i + CHUNK)))) throw new Error('Could not write the file')
+        }
+        ok = true
+      } finally {
+        if (!bridge.backupClose(h) && ok) throw new Error('Could not finish the file')
+      }
+    }
+    return {
+      location,
+      writeBook: async (book, rel) => write(rel, await loadBookFile(book)),
+      writeText: (rel, text) => write(rel, new Blob([text], { type: 'application/json' })),
+      close: async () => bridge.backupEnd(),
+    }
+  }
+  // Browser: the File System Access API (Chromium browsers).
+  const picker = (window as unknown as { showDirectoryPicker?: (o: object) => Promise<any> }).showDirectoryPicker
+  if (!picker) throw new Error('This browser cannot save folders. Use the desktop or Android app, or Chrome or Edge.')
+  const parent = await picker({ mode: 'readwrite' }).catch(() => null)
+  if (!parent) return null
+  let folder = name
+  for (let n = 2; await parent.getDirectoryHandle(folder).then(() => true, () => false); n++) folder = `${name} (${n})`
+  const root = await parent.getDirectoryHandle(folder, { create: true })
+  const write = async (rel: string, data: Blob | string) => {
+    const parts = rel.split('/').filter(Boolean)
+    let dir = root
+    for (const p of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(p, { create: true })
+    const fh = await dir.getFileHandle(parts[parts.length - 1], { create: true })
+    const out = await fh.createWritable()
+    await out.write(data)
+    await out.close()
+  }
+  return {
+    location: `${parent.name}/${folder}`,
+    writeBook: async (book, rel) => write(rel, await loadBookFile(book)),
+    writeText: (rel, text) => write(rel, text),
+    close: async () => {},
+  }
+}
+
+function toBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader()
+    r.onload = () => resolve(String(r.result).slice(String(r.result).indexOf(',') + 1))
+    r.onerror = () => reject(r.error)
+    r.readAsDataURL(blob)
+  })
+}
+
+/** Reset library (desktop): delete every file in the app's library folder. */
+export async function clearLibraryFolder() {
+  if (!isDesktop) return
+  const { invoke } = await import('@tauri-apps/api/core')
+  await invoke('clear_library')
 }
 
 /** Load the bytes of a library book as a File object. */

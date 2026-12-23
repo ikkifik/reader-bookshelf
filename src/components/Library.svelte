@@ -4,7 +4,8 @@
   import type { Book } from '../lib/db'
   import { downscale, generateThumb, importFiles } from '../lib/importer'
   import { groupByFolder } from '../lib/folders'
-  import { getLibraryDir, isDesktop, isSupported, isTouchUI, pickFiles, pickFolder, pickImage, revealInFolder, type PickedFile } from '../lib/platform'
+  import { backupFolderName, parseBackup, restoreBackup, writeBackup } from '../lib/backup'
+  import { getLibraryDir, isDesktop, isSupported, isTouchUI, pickBackupTarget, pickFiles, pickFolder, pickImage, revealInFolder, type PickedFile } from '../lib/platform'
   import { onBack } from '../lib/back'
   import Icon from './Icon.svelte'
   import ThemeSwitch from './ThemeSwitch.svelte'
@@ -22,6 +23,8 @@
   let navOpen = $state(false)
   let menu = $state<{ x: number; y: number; title?: string; items: MenuItem[] | (() => MenuItem[]) } | null>(null)
   let importing = $state<{ done: number; total: number } | null>(null)
+  /** Progress of a long library action (backup), shown in the toast. */
+  let busy = $state<string | null>(null)
   let newCat = $state<string | null>(null)
   let renaming = $state<string | null>(null)
   let renameValue = $state('')
@@ -101,7 +104,14 @@
     selected = allSelected ? new Set() : new Set(filtered.map((b) => b.id))
   }
 
-  async function doImport(files: PickedFile[]) {
+  /** Add folder (also how a backup is restored: its folder carries the backup manifest). */
+  async function importFolder() {
+    navOpen = false
+    const { files, backup } = await pickFolder()
+    await doImport(files, backup)
+  }
+
+  async function doImport(files: PickedFile[], backup?: string) {
     if (!files.length) return
     importing = { done: 0, total: files.length }
     let failed: { name: string; reason: string }[] = []
@@ -120,7 +130,86 @@
       await alertDialog(`${failed.length} file${failed.length > 1 ? 's' : ''} could not be added`,
         failed.map((f) => `• ${f.name}: ${f.reason}`).join('\n'))
     }
+    if (await restoreFrom(files, backup)) return
     await sortIntoFolderCategories(files)
+  }
+
+  /** A backup folder was imported: offer to restore its categories, positions and annotations. */
+  async function restoreFrom(files: PickedFile[], text?: string) {
+    const m = parseBackup(text)
+    if (!m) return false
+    const ok = await confirmDialog(
+      'Restore this backup?',
+      `This folder is a Shelf Reader backup from ${new Date(m.createdAt).toLocaleDateString()}. ` +
+        `Restore the categories, reading positions, highlights, bookmarks and drawings of its ${nDocs(m.books.length)}?`,
+      'Restore',
+    )
+    if (!ok) return false
+    const { restored, missing } = await restoreBackup(m, files)
+    await alertDialog('Backup restored', `Restored ${nDocs(restored)}.` +
+      (missing ? ` ${nDocs(missing)} from the backup could not be found in this folder or the library.` : ''))
+    return true
+  }
+
+  /** Library menu (sidebar footer): back up, restore, reset. */
+  function libraryMenu(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    menu = { x: r.left, y: r.top - 8, title: 'Library', items: [
+      { label: 'Back up library…', icon: 'download', action: backupLibrary },
+      { label: 'Restore from a backup…', icon: 'upload', action: importFolder },
+      { sep: true },
+      { label: 'Reset library…', icon: 'trash', danger: true, action: resetLibrary },
+    ] }
+  }
+
+  async function backupLibrary() {
+    navOpen = false
+    if (!app.books.length) { alertDialog('Nothing to back up', 'Your library is empty.'); return }
+    let target
+    try {
+      target = await pickBackupTarget(backupFolderName())
+    } catch (e) {
+      alertDialog('Backup not available', String((e as Error)?.message ?? e))
+      return
+    }
+    if (!target) return
+    busy = 'Backing up…'
+    let res
+    try {
+      res = await writeBackup(target, (done, total) => (busy = `Backing up ${done} / ${total}…`))
+    } catch (e) {
+      busy = null
+      await alertDialog('Backup failed', String((e as Error)?.message ?? e))
+      return
+    } finally {
+      busy = null
+    }
+    await alertDialog(
+      res.failed.length ? 'Backup finished with problems' : 'Backup complete',
+      `Saved ${nDocs(res.saved)} to:\n${target.location}\n\n` +
+        'Each category is a folder. To restore, choose Restore from a backup (or Add folder) and pick this folder.' +
+        (res.failed.length ? `\n\nThese files could not be saved:\n${res.failed.map((f) => `• ${f.name}: ${f.reason}`).join('\n')}` : ''),
+    )
+  }
+
+  async function resetLibrary() {
+    navOpen = false
+    const n = app.books.length
+    if (!n && !app.categories.length) { alertDialog('Nothing to reset', 'Your library is already empty.'); return }
+    const r = await dialog.open({
+      title: 'Reset library?',
+      message: `This permanently deletes ${n ? `all ${nDocs(n)}` : 'everything'} from Shelf Reader, with their highlights, bookmarks, ` +
+        'drawings, reading positions, covers and all categories. Your original files are not touched, and settings such as the theme are kept.' +
+        '\n\nMake a backup first if you may want them back.',
+      fields: [{ key: 'v', label: 'Type RESET to confirm', value: '', placeholder: 'RESET' }],
+      okLabel: 'Reset library',
+      danger: true,
+    })
+    if (!r) return
+    if (r.v.trim().toUpperCase() !== 'RESET') { alertDialog('Library not reset', 'The confirmation text did not match, so nothing was deleted.'); return }
+    exitSelect()
+    setFilter({ kind: 'all' })
+    await app.resetLibrary()
   }
 
   /** Folder import: offer to put the books of each folder (the first-level subfolders, plus the
@@ -232,7 +321,7 @@
     return { x: r.left, y: r.bottom + 4 }
   }
 
-  const nDocs = (n: number) => `${n} document${n > 1 ? 's' : ''}`
+  const nDocs = (n: number) => `${n} document${n === 1 ? '' : 's'}`
 
   /** Category toggles for these books (checked = every one of them has it). */
   function categoryItems(ids: string[]): MenuItem[] {
@@ -485,6 +574,7 @@
 
     <div class="nav-foot">
       <ThemeSwitch />
+      <button class="icon-btn" title="Back up, restore or reset the library" aria-label="Library actions" onclick={libraryMenu}><Icon name="archive" size={15} /></button>
       {#if isDesktop}
         <button class="icon-btn" title="Open the library folder (the app's copies of your documents)"
           onclick={async () => { const d = await getLibraryDir(); if (d) revealInFolder(d) }}><Icon name="folder" size={15} /></button>
@@ -522,7 +612,7 @@
           <button class="icon-btn" class:on={selectMode} title="Select documents" aria-label="Select documents" aria-pressed={selectMode}
             onclick={() => (selectMode ? exitSelect() : (selectMode = true))}><Icon name="select" size={16} /></button>
         {/if}
-        <button class="btn ghost" title="Add folder" onclick={async () => doImport(await pickFolder())}><Icon name="folder" size={15} /> <span class="lbl">Add folder</span></button>
+        <button class="btn ghost" title="Add folder" onclick={importFolder}><Icon name="folder" size={15} /> <span class="lbl">Add folder</span></button>
         <button class="btn" title="Add files" onclick={async () => doImport(await pickFiles())}><Icon name="plus" size={15} /> <span class="lbl">Add files</span></button>
       </div>
       <div class="break"></div>
@@ -550,7 +640,7 @@
           <p>Add PDF, EPUB, MOBI, AZW3, FB2 or CBZ files.{#if !isTouchUI}<br />You can also drop files anywhere in this window.{/if}</p>
           <div class="row">
             <button class="btn" onclick={async () => doImport(await pickFiles())}><Icon name="plus" size={15} /> Add files</button>
-            <button class="btn ghost" onclick={async () => doImport(await pickFolder())}><Icon name="folder" size={15} /> Add a folder</button>
+            <button class="btn ghost" onclick={importFolder}><Icon name="folder" size={15} /> Add a folder</button>
           </div>
         </div>
       {:else if !filtered.length}
@@ -641,6 +731,8 @@
 
 {#if importing}
   <div class="toast">Importing {importing.done} / {importing.total}…</div>
+{:else if busy}
+  <div class="toast">{busy}</div>
 {/if}
 {#if dropHover}
   <div class="dropzone"><div><Icon name="plus" size={28} /><p>Drop documents to add them</p></div></div>

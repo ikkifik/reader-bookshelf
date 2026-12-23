@@ -119,6 +119,9 @@ export const db = {
   async delete(name: StoreName, key: string) {
     return wrap((await store(name, 'readwrite')).delete(key))
   },
+  async clear(name: StoreName) {
+    return wrap((await store(name, 'readwrite')).clear())
+  },
   async annotationsFor(bookId: string): Promise<Annotation[]> {
     const s = await store('annotations')
     return wrap(s.index('bookId').getAll(bookId)) as Promise<Annotation[]>

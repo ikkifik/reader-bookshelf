@@ -18,6 +18,19 @@ export function folderToCategoryName(folder: string): string {
   return name || folder.trim()
 }
 
+/** Finds the library book an imported file became (or already was), the way the
+ *  importer deduplicates: source path on desktop, else file name + size. */
+export function bookMatcher(books: Book[]): (f: PickedFile) => Book | undefined {
+  const byPath = new Map<string, Book>()
+  const byNameSize = new Map<string, Book>()
+  for (const b of books) {
+    const p = b.originalPath ?? b.path
+    if (p) byPath.set(p, b)
+    if (!byNameSize.has(`${b.fileName}:${b.size}`)) byNameSize.set(`${b.fileName}:${b.size}`, b)
+  }
+  return (f) => (f.path && byPath.get(f.path)) || byNameSize.get(`${f.name}:${f.size}`)
+}
+
 export interface FolderGroup {
   name: string // category name
   folder: string // original folder name (used for ordering)
@@ -32,17 +45,11 @@ export interface FolderGroup {
  * order ("2 …" before "10 …").
  */
 export function groupByFolder(files: PickedFile[], books: Book[]): FolderGroup[] {
-  const byPath = new Map<string, Book>()
-  const byNameSize = new Map<string, Book>()
-  for (const b of books) {
-    const p = b.originalPath ?? b.path
-    if (p) byPath.set(p, b)
-    byNameSize.set(`${b.fileName}:${b.size}`, b)
-  }
+  const find = bookMatcher(books)
   const groups = new Map<string, FolderGroup>()
   for (const f of files) {
     if (!f.folder) continue
-    const book = (f.path && byPath.get(f.path)) || byNameSize.get(`${f.name}:${f.size}`)
+    const book = find(f)
     if (!book) continue
     const name = folderToCategoryName(f.folder)
     const key = name.toLowerCase()

@@ -1,5 +1,5 @@
 import { db, uid, type Book, type Category } from './db'
-import { fileExists, isTauri, removeFromLibrary } from './platform'
+import { clearLibraryFolder, fileExists, isTauri, removeFromLibrary } from './platform'
 import { migrateToLibrary } from './importer'
 
 export type Theme = 'light' | 'sepia' | 'dark'
@@ -132,6 +132,18 @@ class AppState {
       if (this.thumbs[id]) URL.revokeObjectURL(this.thumbs[id])
     }
     this.books = this.books.filter((b) => !ids.includes(b.id))
+  }
+
+  /** Reset library: delete every book (with its file, thumbnail, highlights, bookmarks
+   *  and drawings) and every category. Settings are kept; originals are never touched. */
+  async resetLibrary() {
+    this.openBookId = null
+    await clearLibraryFolder() // desktop: the app's own copies only
+    for (const store of ['books', 'categories', 'annotations', 'files', 'thumbs'] as const) await db.clear(store)
+    for (const url of Object.values(this.thumbs)) URL.revokeObjectURL(url)
+    this.thumbs = {}
+    this.books = []
+    this.categories = []
   }
 
   /** `createdAt` decides the sidebar order; pass increasing values when adding several at once. */
