@@ -11,6 +11,39 @@ The version is kept in sync in `package.json`, `src-tauri/tauri.conf.json` and `
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-23
+
+### Changed
+- **New README:** a header with the app icon and platform badges, a short "why" section (tiny, calm, yours), features grouped by library, reading, annotating and touch, the three theme palettes as color swatches, and clearer build and data-location sections. No changes to the app itself.
+
+## [0.7.0] - 2026-12-23
+
+### Changed
+- **All documents shows only uncategorized books:** once a book is in a category, it leaves **All documents** and lives in its category (or categories) instead. The count next to All documents counts only the uncategorized books. Removing a book from its last category, or deleting the category, brings it back to All documents.
+  - A search typed while **All documents** is open still looks through the whole library, so categorized books are easy to find.
+  - **Recently read** and **Not started** still show every matching book.
+  - When every book is in a category, All documents says so instead of showing an empty page.
+
+## [0.6.0] - 2026-12-23
+
+### Added
+- **Add folder on Android:** the library's **Add folder** button now works in the Android app. It opens the system folder picker, finds every supported document in the folder and its subfolders, and offers to sort them into categories named after their folders, as on desktop. Files are read straight from the folder and copied into the app, and the originals are never changed.
+
+### Changed
+- **The picked folder's own name becomes a category too:** documents that sit directly in the folder you add (not in a subfolder) now go to a category named after that folder. Adding `Physics/` full of PDFs gives a *Physics* category. Before, only subfolders became categories. This applies on every platform.
+- The "Sort into categories?" prompt is worded for folders in general instead of only subfolders.
+
+## [0.5.0] - 2026-12-23
+
+### Added
+- **Folders become categories:** when you **Add folder**, each first-level subfolder can become a category holding the documents found under it. The app asks first and lists every category with its document count, marking the ones it will create. Existing categories are reused, matched by name and ignoring case.
+  - A leading sort number and underscores are dropped from the folder name, so `01 First Principles` or `01_First_Principles` becomes the category *First Principles*. New categories follow the folders' natural order (`2 …` before `10 …`) in the sidebar.
+  - Documents already in the library (skipped as duplicates) are sorted too, so re-adding an organized folder fixes up its categories.
+  - Works in the desktop app and in browser mode.
+
+### Changed
+- When some files fail to import, the error now appears after the progress overlay closes, and it waits for you before the categories prompt opens (one dialog at a time).
+
 ## [0.4.2] - 2026-12-23
 
 ### Changed

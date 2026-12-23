@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# JavaScript bridges (MainActivity.FolderPickBridge): keep the methods the page calls.
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

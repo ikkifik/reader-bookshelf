@@ -134,8 +134,9 @@ class AppState {
     this.books = this.books.filter((b) => !ids.includes(b.id))
   }
 
-  async addCategory(name: string) {
-    const c: Category = { id: uid(), name: name.trim(), createdAt: Date.now() }
+  /** `createdAt` decides the sidebar order; pass increasing values when adding several at once. */
+  async addCategory(name: string, createdAt = Date.now()) {
+    const c: Category = { id: uid(), name: name.trim(), createdAt }
     this.categories.push(c)
     await db.put('categories', c)
     return c

@@ -3,7 +3,8 @@
   import { app, FORMAT_LABEL, formatDate, formatSize, type SortKey } from '../lib/state.svelte'
   import type { Book } from '../lib/db'
   import { downscale, generateThumb, importFiles } from '../lib/importer'
-  import { getLibraryDir, isAndroid, isDesktop, isSupported, isTouchUI, pickFiles, pickFolder, pickImage, revealInFolder, type PickedFile } from '../lib/platform'
+  import { groupByFolder } from '../lib/folders'
+  import { getLibraryDir, isDesktop, isSupported, isTouchUI, pickFiles, pickFolder, pickImage, revealInFolder, type PickedFile } from '../lib/platform'
   import { onBack } from '../lib/back'
   import Icon from './Icon.svelte'
   import ThemeSwitch from './ThemeSwitch.svelte'
@@ -29,15 +30,24 @@
 
   const s = app.settings
 
+  /** Books in at least one (existing) category. All documents hides them, except while searching. */
+  const isCategorized = $derived.by(() => {
+    const ids = new Set(app.categories.map((c) => c.id))
+    return (b: Book) => b.categories.some((c) => ids.has(c))
+  })
+  const uncategorizedCount = $derived(app.books.filter((b) => !isCategorized(b)).length)
+
   const filtered = $derived.by(() => {
     let list = app.books
-    if (filter.kind === 'recent') list = list.filter((b) => b.lastOpenedAt)
+    const q = query.trim().toLowerCase()
+    // A search from All documents covers the whole library, so categorized books stay findable.
+    if (filter.kind === 'all' && !q) list = list.filter((b) => !isCategorized(b))
+    else if (filter.kind === 'recent') list = list.filter((b) => b.lastOpenedAt)
     else if (filter.kind === 'unread') list = list.filter((b) => !b.lastOpenedAt)
     else if (filter.kind === 'cat') {
       const id = filter.id
       list = list.filter((b) => b.categories.includes(id))
     }
-    const q = query.trim().toLowerCase()
     if (q) list = list.filter((b) => (b.title + ' ' + b.author + ' ' + b.fileName).toLowerCase().includes(q))
     const key: SortKey = filter.kind === 'recent' ? 'lastOpenedAt' : s.sortKey
     const dir = filter.kind === 'recent' ? -1 : s.sortDir
@@ -94,18 +104,48 @@
   async function doImport(files: PickedFile[]) {
     if (!files.length) return
     importing = { done: 0, total: files.length }
+    let failed: { name: string; reason: string }[] = []
     try {
-      const { added, failed } = await importFiles(files, app.books, (done, total) => (importing = { done, total }))
-      app.addBooks(added)
-      if (failed.length) {
-        alertDialog(`${failed.length} file${failed.length > 1 ? 's' : ''} could not be added`,
-          failed.map((f) => `• ${f.name}: ${f.reason}`).join('\n'))
-      }
-      if (filter.kind === 'cat' && added.length) {
-        await app.toggleCategory(added.map((b) => b.id), filter.id, true)
+      const res = await importFiles(files, app.books, (done, total) => (importing = { done, total }))
+      failed = res.failed
+      app.addBooks(res.added)
+      if (filter.kind === 'cat' && res.added.length) {
+        await app.toggleCategory(res.added.map((b) => b.id), filter.id, true)
       }
     } finally {
       importing = null
+    }
+    // Awaited: opening another dialog would dismiss this one.
+    if (failed.length) {
+      await alertDialog(`${failed.length} file${failed.length > 1 ? 's' : ''} could not be added`,
+        failed.map((f) => `• ${f.name}: ${f.reason}`).join('\n'))
+    }
+    await sortIntoFolderCategories(files)
+  }
+
+  /** Folder import: offer to put the books of each folder (the first-level subfolders, plus the
+   *  picked folder itself for loose files) into a category of the same name. */
+  async function sortIntoFolderCategories(files: PickedFile[]) {
+    const groups = groupByFolder(files, app.books)
+    if (!groups.length) return
+    const existing = (name: string) => app.categories.find((c) => c.name.toLowerCase() === name.toLowerCase())
+    const fresh = groups.filter((g) => !existing(g.name)).length
+    const lines = groups.map((g) => `• ${g.name} (${g.bookIds.length})${existing(g.name) ? '' : ', new'}`)
+    const ok = await confirmDialog(
+      'Sort into categories?',
+      (groups.length > 1
+        ? `Put the documents of these ${groups.length} folders in categories with the same names?`
+        : `Put these documents in a category named after their folder?`) +
+        (fresh ? ` ${fresh} new categor${fresh > 1 ? 'ies' : 'y'} will be created.` : '') +
+        `\n\n${lines.join('\n')}`,
+      'Sort into categories',
+    )
+    if (!ok) return
+    // Strictly increasing createdAt keeps the folders' order in the sidebar.
+    let t = Math.max(Date.now(), ...app.categories.map((c) => c.createdAt + 1))
+    for (const g of groups) {
+      const cat = existing(g.name) ?? (await app.addCategory(g.name, t++))
+      await app.toggleCategory(g.bookIds, cat.id, true)
     }
   }
 
@@ -399,7 +439,7 @@
 
     <div class="section">
       <button class="nav-item" class:on={filter.kind === 'all'} onclick={() => setFilter({ kind: 'all' })}>
-        <Icon name="library" size={16} /> <span>All documents</span> <em>{app.books.length}</em>
+        <Icon name="library" size={16} /> <span>All documents</span> <em>{uncategorizedCount}</em>
       </button>
       <button class="nav-item" class:on={filter.kind === 'recent'} onclick={() => setFilter({ kind: 'recent' })}>
         <Icon name="clock" size={16} /> <span>Recently read</span>
@@ -482,9 +522,7 @@
           <button class="icon-btn" class:on={selectMode} title="Select documents" aria-label="Select documents" aria-pressed={selectMode}
             onclick={() => (selectMode ? exitSelect() : (selectMode = true))}><Icon name="select" size={16} /></button>
         {/if}
-        {#if !isAndroid}
-          <button class="btn ghost" title="Add folder" onclick={async () => doImport(await pickFolder())}><Icon name="folder" size={15} /> <span class="lbl">Add folder</span></button>
-        {/if}
+        <button class="btn ghost" title="Add folder" onclick={async () => doImport(await pickFolder())}><Icon name="folder" size={15} /> <span class="lbl">Add folder</span></button>
         <button class="btn" title="Add files" onclick={async () => doImport(await pickFiles())}><Icon name="plus" size={15} /> <span class="lbl">Add files</span></button>
       </div>
       <div class="break"></div>
@@ -512,13 +550,11 @@
           <p>Add PDF, EPUB, MOBI, AZW3, FB2 or CBZ files.{#if !isTouchUI}<br />You can also drop files anywhere in this window.{/if}</p>
           <div class="row">
             <button class="btn" onclick={async () => doImport(await pickFiles())}><Icon name="plus" size={15} /> Add files</button>
-            {#if !isAndroid}
-              <button class="btn ghost" onclick={async () => doImport(await pickFolder())}><Icon name="folder" size={15} /> Add a folder</button>
-            {/if}
+            <button class="btn ghost" onclick={async () => doImport(await pickFolder())}><Icon name="folder" size={15} /> Add a folder</button>
           </div>
         </div>
       {:else if !filtered.length}
-        <div class="empty">{query ? 'No documents match your search.' : filter.kind === 'cat' ? (isTouchUI ? 'No documents in this category yet. Long‑press a book in All documents to select it, then tap Categorize.' : 'No documents in this category yet. Drag books onto the category or right‑click a book.') : 'Nothing here yet.'}</div>
+        <div class="empty">{query ? 'No documents match your search.' : filter.kind === 'cat' ? (isTouchUI ? 'No documents in this category yet. Long‑press a book in All documents to select it, then tap Categorize.' : 'No documents in this category yet. Drag books onto the category or right‑click a book.') : filter.kind === 'all' ? 'Every document is in a category. Open a category to see its documents, or search to look through the whole library.' : 'Nothing here yet.'}</div>
       {:else if s.viewMode === 'grid'}
         <div class="grid" class:selecting={selectMode} style:--w="{s.gridSize}px">
           {#each filtered as b (b.id)}
