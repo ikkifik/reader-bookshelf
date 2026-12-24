@@ -12,9 +12,10 @@
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte'
   import { alertDialog, confirmDialog, dialog, promptDialog } from '../lib/dialog.svelte'
 
-  type Filter = { kind: 'all' } | { kind: 'recent' } | { kind: 'unread' } | { kind: 'cat'; id: string }
+  type Filter = { kind: 'now' } | { kind: 'all' } | { kind: 'recent' } | { kind: 'unread' } | { kind: 'cat'; id: string }
 
-  let filter = $state<Filter>({ kind: 'all' })
+  // Open on Now Reading when it has books: start from what you're reading, not the whole shelf.
+  let filter = $state<Filter>(app.books.some((b) => b.nowReading) ? { kind: 'now' } : { kind: 'all' })
   let query = $state('')
   let selected = $state<Set<string>>(new Set())
   /** Selection mode (long-press on touch, or the Select button): taps toggle books. */
@@ -39,12 +40,19 @@
     return (b: Book) => b.categories.some((c) => ids.has(c))
   })
   const uncategorizedCount = $derived(app.books.filter((b) => !isCategorized(b)).length)
+  const nowCount = $derived(app.books.filter((b) => b.nowReading).length)
 
   const filtered = $derived.by(() => {
     let list = app.books
     const q = query.trim().toLowerCase()
     // A search from All documents covers the whole library, so categorized books stay findable.
     if (filter.kind === 'all' && !q) list = list.filter((b) => !isCategorized(b))
+    else if (filter.kind === 'now') {
+      // Most recently read first, then the most recently added.
+      const at = (b: Book) => b.lastOpenedAt ?? b.nowReading ?? 0
+      return list.filter((b) => b.nowReading && (!q || (b.title + ' ' + b.author + ' ' + b.fileName).toLowerCase().includes(q)))
+        .sort((a, b) => at(b) - at(a))
+    }
     else if (filter.kind === 'recent') list = list.filter((b) => b.lastOpenedAt)
     else if (filter.kind === 'unread') list = list.filter((b) => !b.lastOpenedAt)
     else if (filter.kind === 'cat') {
@@ -62,7 +70,8 @@
   })
 
   const heading = $derived(
-    filter.kind === 'all' ? 'All documents'
+    filter.kind === 'now' ? 'Now Reading'
+    : filter.kind === 'all' ? 'All documents'
     : filter.kind === 'recent' ? 'Recently read'
     : filter.kind === 'unread' ? 'Not started'
     : app.categories.find((c) => c.id === (filter as any).id)?.name ?? 'Category',
@@ -356,10 +365,33 @@
     menu = { ...at, title: ids.length === 1 ? b.title : nDocs(ids.length), items: () => bookMenuItems(b, ids) }
   }
 
+  /** Past this many, adding to Now Reading asks first (a nudge, never a block). */
+  const NOW_READING_SOFT_LIMIT = 3
+  const allNowReading = (ids: string[]) => ids.length > 0 && ids.every((id) => app.books.find((x) => x.id === id)?.nowReading)
+
+  async function setNowReading(ids: string[], on: boolean) {
+    if (on) {
+      const adding = ids.filter((id) => !app.books.find((x) => x.id === id)?.nowReading).length
+      const total = nowCount + adding
+      if (adding && total > NOW_READING_SOFT_LIMIT) {
+        const ok = await confirmDialog(
+          'Keep it short?',
+          `Now Reading would hold ${total} books. A short list, two or three at a time, makes it easier to stay focused and actually finish them.` +
+            '\n\nYou can always swap a book out later.',
+          'Add anyway',
+        )
+        if (!ok) return
+      }
+    }
+    await app.setNowReading(ids, on)
+  }
+
   function bookMenuItems(b: Book, ids: string[]): MenuItem[] {
     const single = ids.length === 1
     const items: MenuItem[] = []
     if (single) items.push({ label: 'Open', icon: 'book', action: () => open(b) })
+    const isNow = allNowReading(ids)
+    items.push({ label: isNow ? 'Remove from Now Reading' : 'Add to Now Reading', icon: 'focus', action: () => setNowReading(ids, !isNow) })
     if (!selectMode) items.push({ label: 'Select', icon: 'select', action: () => { selectMode = true; selected = new Set(ids) } })
     if (single && isDesktop && b.originalPath) items.push({ label: 'Show original file', icon: 'reveal', action: () => revealInFolder(b.originalPath!) })
     if (single) items.push({ label: 'Edit details…', icon: 'edit', action: () => editDetails(b) })
@@ -671,6 +703,10 @@
     <div class="brand"><img src="/icon.svg" alt="" width="22" height="22" /> Shelf Reader</div>
 
     <div class="section">
+      <button class="nav-item now" class:on={filter.kind === 'now'} onclick={() => setFilter({ kind: 'now' })}
+        title={isTouchUI ? undefined : 'The few books you are reading right now'}>
+        <Icon name="focus" size={16} /> <span>Now Reading</span> <em>{nowCount || ''}</em>
+      </button>
       <button class="nav-item" class:on={filter.kind === 'all'} onclick={() => setFilter({ kind: 'all' })}>
         <Icon name="library" size={16} /> <span>All documents</span> <em>{uncategorizedCount}</em>
       </button>
@@ -767,12 +803,15 @@
 
     {#if selectMode || selected.size}
       {@const first = app.books.find((b) => selected.has(b.id))}
+      {@const selNow = allNowReading([...selected])}
       <div class="selbar" role="toolbar" aria-label="Selection">
         <button class="icon-btn" title="Done" aria-label="Leave selection" onclick={exitSelect}><Icon name="x" size={16} /></button>
         <span class="count">{selected.size ? `${selected.size} selected` : 'Tap documents to select'}</span>
         <button class="icon-btn" class:on={allSelected} title={allSelected ? 'Deselect all' : 'Select all in this view'} onclick={selectAll}>
           <Icon name="selectAll" size={16} /> <span class="lbl">{allSelected ? 'None' : 'All'}</span>
         </button>
+        <button class="icon-btn" class:on={selNow} title={selNow ? 'Remove from Now Reading' : 'Add to Now Reading'} disabled={!selected.size}
+          onclick={() => setNowReading([...selected], !selNow)}><Icon name="focus" size={16} /> <span class="lbl">Now Reading</span></button>
         <button class="icon-btn" title="Categories" disabled={!selected.size} onclick={categorizeMenu}><Icon name="tag" size={16} /> <span class="lbl">Categorize</span></button>
         <button class="icon-btn" title="Remove from library" disabled={!selected.size} onclick={() => removeBooks([...selected])}><Icon name="trash" size={16} /> <span class="lbl">Remove</span></button>
         <button class="icon-btn" title="More" aria-label="More actions" disabled={!first} onclick={(e) => first && bookMenu(below(e), first)}><Icon name="more" size={16} /></button>
@@ -791,7 +830,7 @@
           </div>
         </div>
       {:else if !filtered.length}
-        <div class="empty">{query ? 'No documents match your search.' : filter.kind === 'cat' ? (isTouchUI ? 'No documents in this category yet. Long‑press a book in All documents to select it, then tap Categorize.' : 'No documents in this category yet. Drag books onto the category or right‑click a book.') : filter.kind === 'all' ? 'Every document is in a category. Open a category to see its documents, or search to look through the whole library.' : 'Nothing here yet.'}</div>
+        <div class="empty">{query ? 'No documents match your search.' : filter.kind === 'now' ? `Pick the few books you're reading right now, and keep everything else out of sight. ${isTouchUI ? 'Long‑press a book, then tap Now Reading.' : 'Right‑click a book and choose Add to Now Reading.'} Two or three at a time is plenty.` : filter.kind === 'cat' ? (isTouchUI ? 'No documents in this category yet. Long‑press a book in All documents to select it, then tap Categorize.' : 'No documents in this category yet. Drag books onto the category or right‑click a book.') : filter.kind === 'all' ? 'Every document is in a category. Open a category to see its documents, or search to look through the whole library.' : 'Nothing here yet.'}</div>
       {:else if s.viewMode === 'grid'}
         <div class="grid" class:selecting={selectMode} style:--w="{s.gridSize}px">
           {#each filtered as b (b.id)}
@@ -813,6 +852,7 @@
                 {/if}
                 <span class="badge">{FORMAT_LABEL[b.format]}</span>
                 {#if b.missing}<span class="warn" title="File missing"><Icon name="alert" size={14} /></span>{/if}
+                {#if b.nowReading}<span class="now-mark" title="Now Reading"><Icon name="focus" size={13} /></span>{/if}
                 {#if selectMode}<span class="check" class:on={selected.has(b.id)}><Icon name="check" size={14} /></span>{/if}
                 {#if b.progress > 0}
                   <div class="bar"><div style:width="{Math.round(b.progress * 100)}%"></div></div>
@@ -849,7 +889,7 @@
                     {#if selectMode}<span class="check" class:on={selected.has(b.id)}><Icon name="check" size={14} /></span>{/if}
                     {#if app.thumbs[b.id]}<img src={app.thumbs[b.id]} alt="" loading="lazy" decoding="async" draggable="false" />{:else}<span class="mini"><Icon name="file" size={14} /></span>{/if}
                     <span class="nm">
-                      <span class="nt">{b.title}</span>
+                      <span class="nt">{#if b.nowReading}<span class="now-ic" title="Now Reading"><Icon name="focus" size={12} /></span>{/if}{b.title}</span>
                       <small class="sub">{[b.author, FORMAT_LABEL[b.format], b.progress > 0 ? Math.round(b.progress * 100) + '%' : ''].filter(Boolean).join(' · ')}</small>
                     </span>
                     {#if b.categories.length}
@@ -1011,6 +1051,13 @@
   .check.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
   .cover .check { position: absolute; top: 6px; left: 6px; box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); }
   .grid.selecting .card:not(.sel) .cover img, .grid.selecting .card:not(.sel) .placeholder { opacity: 0.85; }
+  .now-mark {
+    position: absolute; left: 6px; bottom: 10px; width: 22px; height: 22px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--accent); color: var(--on-accent); box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+  }
+  .now-ic { color: var(--accent-ink); margin-right: 5px; vertical-align: -1px; display: inline-flex; }
+  .nav-item.now :global(svg) { color: var(--accent-ink); }
   .warn { position: absolute; top: 6px; left: 6px; color: #fff; background: var(--danger); border-radius: 4px; padding: 2px; display: flex; }
   .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgb(0 0 0 / 0.2); }
   .bar div { height: 100%; background: var(--accent); }

@@ -55,6 +55,7 @@ No account, no cloud. Books, highlights and drawings stay on your device, and yo
 - **Thumbnail grid or details list**, sortable by name, author, format, progress, size, date added or last read, with instant search.
 - **Add files, whole folders, or drag and drop** them onto the window.
 - **Folders become categories.** Add a folder and each subfolder turns into a category: `01 First Principles/` becomes *First Principles*. Books sitting directly in the folder get a category named after it. This works on desktop, Android and in the browser.
+- **Now Reading keeps you focused.** Put the two or three books you're actually reading on a short shelf at the top of the sidebar, marked with a small amber target. The app opens there, so the rest of your library waits quietly instead of pulling at you. It gently asks before the list grows past three.
 - **All documents is your inbox.** It lists only the books you haven't put in a category yet, so the shelf stays tidy. Searching from there still covers the whole library.
 - A book can live in several categories. Drag it onto one, right-click it, or long-press it on a touch screen.
 - **Your order, your way.** Drag categories up and down the sidebar to arrange them (on a touch screen, hold one for a moment, then drag).

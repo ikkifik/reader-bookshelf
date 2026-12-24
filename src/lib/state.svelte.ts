@@ -125,6 +125,14 @@ class AppState {
     await db.put('books', rest)
   }
 
+  /** Add books to Now Reading (keeping when they were first added) or take them out. */
+  async setNowReading(ids: string[], on: boolean) {
+    for (const id of ids) {
+      const b = this.books.find((x) => x.id === id)
+      if (b && !!b.nowReading !== on) await this.updateBook(id, { nowReading: on ? Date.now() : undefined })
+    }
+  }
+
   async removeBooks(ids: string[]) {
     for (const id of ids) {
       const path = this.books.find((b) => b.id === id)?.path

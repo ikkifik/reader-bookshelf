@@ -22,6 +22,8 @@ export interface Book {
   progress: number // 0..1
   position?: Position
   categories: string[]
+  /** In Now Reading (the short list of books being read right now): when it was added. */
+  nowReading?: number
   pageCount?: number
   missing?: boolean
 }

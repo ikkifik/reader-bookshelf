@@ -11,6 +11,17 @@ The version is kept in sync in `package.json`, `src-tauri/tauri.conf.json` and `
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-24
+
+### Added
+- **Now Reading:** a short, focused shelf for the few books you're actually reading right now, so the rest of the library can wait without pulling at you.
+  - **Now Reading** sits at the top of the sidebar, with its count. When it has books, the app opens on it.
+  - Add or remove a book with **Add to Now Reading** in its menu (right-click, or long-press in selection mode), or with the **Now Reading** button in the selection bar. Several books at once work too.
+  - These books carry a small amber target badge on their cover, and a target icon in the details list.
+  - The list shows the book you read most recently first.
+  - **A gentle limit:** adding a fourth book asks "Keep it short?" first, with an **Add anyway** button. It never blocks you.
+  - Backups keep which books are in Now Reading.
+
 ## [0.9.0] - 2026-12-23
 
 ### Added

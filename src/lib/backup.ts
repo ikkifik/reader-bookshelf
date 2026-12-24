@@ -23,6 +23,8 @@ export interface BackupBook {
   pageCount?: number
   /** Category names. */
   categories: string[]
+  /** In Now Reading since (missing in backups from before v0.10.0). */
+  nowReading?: number
   annotations: Omit<Annotation, 'bookId'>[]
   /** Custom cover as a data URL (automatic covers are rebuilt on import). */
   cover?: string
@@ -140,6 +142,7 @@ export async function writeBackup(target: BackupTarget, onProgress?: (done: numb
         position: b.position,
         pageCount: b.pageCount,
         categories: b.categories.map((id) => catName.get(id)).filter((n): n is string => !!n),
+        nowReading: b.nowReading,
         annotations: (await db.annotationsFor(b.id)).map(({ bookId: _, ...a }) => a),
         cover: cover ? await toDataUrl(cover) : undefined,
       })
@@ -201,6 +204,7 @@ export async function restoreBackup(m: BackupManifest, files: PickedFile[]): Pro
       position: e.position,
       pageCount: e.pageCount ?? book.pageCount,
       categories: [...cats],
+      nowReading: e.nowReading ?? book.nowReading,
     })
     for (const a of e.annotations ?? []) await db.put('annotations', { ...a, bookId: book.id })
     const cover = e.cover ? fromDataUrl(e.cover) : null

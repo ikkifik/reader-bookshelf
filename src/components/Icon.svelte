@@ -52,6 +52,7 @@
     selectAll: 'M8 12l3 3 6-6M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z',
     chevronDown: 'M6 9l6 6 6-6',
     chevronUp: 'M6 15l6-6 6 6',
+    focus: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
     chevronRight: 'M9 6l6 6-6 6',
   }
   let { name, size = 17, fill = false }: { name: string; size?: number; fill?: boolean } = $props()
