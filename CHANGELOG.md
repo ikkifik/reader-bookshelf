@@ -11,6 +11,18 @@ The version is kept in sync in `package.json`, `src-tauri/tauri.conf.json` and `
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+
+### Added
+- **Reorder categories by dragging:** arrange the category list in the sidebar however you like.
+  - **Mouse:** press a category and drag it up or down. A plain click still opens it.
+  - **Touch:** hold a category for a moment until it lifts, then drag it. A normal swipe still scrolls the list, and holding and letting go without moving still opens the Rename / Delete menu.
+  - The list rearranges live while you drag and scrolls when you reach its top or bottom edge. The new order is saved when you let go and kept in backups.
+  - **Move up / Move down** in a category's menu move it one place at a time.
+
+### Changed
+- New categories (made by hand, from folders, or from a backup) are added at the bottom of the list. Existing categories keep their current order.
+
 ## [0.8.0] - 2026-12-23
 
 ### Added

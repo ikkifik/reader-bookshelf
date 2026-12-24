@@ -30,6 +30,8 @@ export interface Category {
   id: string
   name: string
   createdAt: number
+  /** Position in the sidebar (0 = top). Missing on categories from before v0.9.0: `app.load` fills it in. */
+  order?: number
 }
 
 export type Anchor =

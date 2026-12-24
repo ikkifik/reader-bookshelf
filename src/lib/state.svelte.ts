@@ -79,7 +79,11 @@ class AppState {
       db.all<Category>('categories'),
     ])
     this.books = books
-    this.categories = categories.sort((a, b) => a.createdAt - b.createdAt)
+    // Sidebar order: `order`, then (for categories from before v0.9.0) creation time.
+    this.categories = categories.sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.createdAt - b.createdAt)
+    for (const [i, c] of this.categories.entries()) {
+      if (c.order !== i) { c.order = i; await db.put('categories', $state.snapshot(c)) }
+    }
     this.ready = true
     for (const b of books) this.loadThumb(b.id)
     if (isTauri) {
@@ -146,12 +150,33 @@ class AppState {
     this.categories = []
   }
 
-  /** `createdAt` decides the sidebar order; pass increasing values when adding several at once. */
-  async addCategory(name: string, createdAt = Date.now()) {
-    const c: Category = { id: uid(), name: name.trim(), createdAt }
+  /** Adds a category at the bottom of the sidebar. */
+  async addCategory(name: string) {
+    const order = Math.max(-1, ...this.categories.map((c) => c.order ?? -1)) + 1
+    const c: Category = { id: uid(), name: name.trim(), createdAt: Date.now(), order }
     this.categories.push(c)
     await db.put('categories', c)
     return c
+  }
+
+  /** Put the categories in this order (ids; any not listed keep their place after them). */
+  async reorderCategories(ids: string[]) {
+    const pos = new Map(ids.map((id, i) => [id, i]))
+    const next = [...this.categories].sort((a, b) => (pos.get(a.id) ?? Infinity) - (pos.get(b.id) ?? Infinity))
+    this.categories = next
+    for (const [i, c] of next.entries()) {
+      if (c.order !== i) { c.order = i; await db.put('categories', $state.snapshot(c)) }
+    }
+  }
+
+  /** Move a category one place up (-1) or down (+1). */
+  async moveCategory(id: string, delta: -1 | 1) {
+    const ids = this.categories.map((c) => c.id)
+    const i = ids.indexOf(id)
+    const j = i + delta
+    if (i < 0 || j < 0 || j >= ids.length) return
+    ;[ids[i], ids[j]] = [ids[j], ids[i]]
+    await this.reorderCategories(ids)
   }
 
   async renameCategory(id: string, name: string) {

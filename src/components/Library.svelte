@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import { app, FORMAT_LABEL, formatDate, formatSize, type SortKey } from '../lib/state.svelte'
   import type { Book } from '../lib/db'
   import { downscale, generateThumb, importFiles } from '../lib/importer'
@@ -230,10 +230,9 @@
       'Sort into categories',
     )
     if (!ok) return
-    // Strictly increasing createdAt keeps the folders' order in the sidebar.
-    let t = Math.max(Date.now(), ...app.categories.map((c) => c.createdAt + 1))
+    // New categories go to the bottom of the sidebar, in the folders' order.
     for (const g of groups) {
-      const cat = existing(g.name) ?? (await app.addCategory(g.name, t++))
+      const cat = existing(g.name) ?? (await app.addCategory(g.name))
       await app.toggleCategory(g.bookIds, cat.id, true)
     }
   }
@@ -415,11 +414,156 @@
     if (r) app.updateBook(b.id, { title: r.title.trim() || b.title, author: r.author.trim() })
   }
 
+  // ---- category reordering: drag with the mouse, or hold and drag on touch ----
+  /** The category being dragged and the place it would land (live preview). */
+  let catDrag = $state<{ id: string; to: number } | null>(null)
+  /** Touch: held long enough to pick up (shown lifted), not moved yet. */
+  let catLifted = $state<string | null>(null)
+  let catsEl: HTMLDivElement | undefined = $state()
+  let catPress: {
+    id: string; pointerId: number; touch: boolean; x: number; y: number; lastY: number
+    armed: boolean; timer?: ReturnType<typeof setTimeout>; slots: number[]; raf?: number
+  } | null = null
+  let catSuppressClick = false
+  let catPressEndedAt = 0
+
+  const catList = $derived.by(() => {
+    const d = catDrag
+    if (!d) return app.categories
+    const moving = app.categories.find((c) => c.id === d.id)
+    if (!moving) return app.categories
+    const list = app.categories.filter((c) => c.id !== d.id)
+    list.splice(d.to, 0, moving)
+    return list
+  })
+
+  function onCatPointerDown(e: PointerEvent, id: string) {
+    if (renaming || (e.pointerType === 'mouse' && e.button !== 0) || app.categories.length < 2) return
+    endCatPress()
+    catSuppressClick = false
+    const touch = e.pointerType !== 'mouse'
+    const p: NonNullable<typeof catPress> = { id, pointerId: e.pointerId, touch, x: e.clientX, y: e.clientY, lastY: e.clientY, armed: !touch, slots: [] }
+    if (touch) {
+      // Hold still to pick it up; moving first is a scroll.
+      p.timer = setTimeout(() => {
+        if (catPress !== p) return
+        p.armed = true
+        catLifted = id
+        navigator.vibrate?.(12)
+      }, 350)
+    }
+    catPress = p
+    window.addEventListener('pointermove', onCatPointerMove)
+    window.addEventListener('pointerup', onCatPointerUp)
+    window.addEventListener('pointercancel', endCatPress)
+    window.addEventListener('touchmove', blockTouchScroll, { passive: false })
+  }
+
+  function blockTouchScroll(e: TouchEvent) {
+    if (catPress?.armed) e.preventDefault() // the finger is dragging a category, not scrolling
+  }
+
+  function onCatPointerMove(e: PointerEvent) {
+    const p = catPress
+    if (!p || e.pointerId !== p.pointerId) return
+    p.lastY = e.clientY
+    if (!catDrag) {
+      const moved = Math.hypot(e.clientX - p.x, e.clientY - p.y)
+      if (!p.armed) { if (moved > 10) endCatPress(); return }
+      if (moved < 6) return
+      startCatDrag(p)
+    }
+    updateCatTarget()
+  }
+
+  function startCatDrag(p: NonNullable<typeof catPress>) {
+    if (!catsEl) return
+    // Row centres in the list's content coordinates, in the current order.
+    p.slots = [...catsEl.querySelectorAll<HTMLElement>('[data-cat]')].map((r) => r.offsetTop + r.offsetHeight / 2)
+    const from = app.categories.findIndex((c) => c.id === p.id)
+    if (from < 0 || p.slots.length !== app.categories.length) { endCatPress(); return }
+    catDrag = { id: p.id, to: from }
+    catLifted = null
+    catSuppressClick = true
+    const tick = () => { autoScrollCats(); p.raf = requestAnimationFrame(tick) }
+    p.raf = requestAnimationFrame(tick)
+  }
+
+  function updateCatTarget() {
+    const p = catPress
+    if (!p || !catDrag || !catsEl) return
+    const y = p.lastY - catsEl.getBoundingClientRect().top + catsEl.scrollTop
+    let best = 0
+    for (let i = 1; i < p.slots.length; i++) if (Math.abs(y - p.slots[i]) < Math.abs(y - p.slots[best])) best = i
+    if (best !== catDrag.to) catDrag = { id: catDrag.id, to: best }
+  }
+
+  /** Scroll the list while the dragged row is held near its top or bottom edge. */
+  function autoScrollCats() {
+    const p = catPress
+    if (!p || !catsEl) return
+    const r = catsEl.getBoundingClientRect()
+    const edge = 32
+    const dy = p.lastY < r.top + edge ? -(r.top + edge - p.lastY) / 4 : p.lastY > r.bottom - edge ? (p.lastY - (r.bottom - edge)) / 4 : 0
+    if (dy) { catsEl.scrollTop += dy; updateCatTarget() }
+  }
+
+  function onCatPointerUp(e: PointerEvent) {
+    const p = catPress
+    if (!p || e.pointerId !== p.pointerId) return
+    if (catDrag) {
+      const ids = catList.map((c) => c.id)
+      endCatPress()
+      app.reorderCategories(ids)
+      return
+    }
+    if (p.touch && p.armed) {
+      // Held and lifted without moving: the category menu, as a long-press always did.
+      catSuppressClick = true
+      endCatPress()
+      catMenuAt(e.clientX, e.clientY, p.id)
+      return
+    }
+    endCatPress()
+  }
+
+  function endCatPress() {
+    const p = catPress
+    if (p) {
+      clearTimeout(p.timer)
+      if (p.raf) cancelAnimationFrame(p.raf)
+      if (p.armed && p.touch) catPressEndedAt = performance.now() // Android's own long-press menu may still follow
+    }
+    catPress = null
+    catDrag = null
+    catLifted = null
+    window.removeEventListener('pointermove', onCatPointerMove)
+    window.removeEventListener('pointerup', onCatPointerUp)
+    window.removeEventListener('pointercancel', endCatPress)
+    window.removeEventListener('touchmove', blockTouchScroll)
+  }
+
+  function onCatClick(id: string) {
+    if (catSuppressClick) { catSuppressClick = false; return } // the click that ends a drag or a hold
+    setFilter({ kind: 'cat', id })
+  }
+
+  onDestroy(endCatPress)
+
   function catMenu(e: MouseEvent, id: string) {
     e.preventDefault()
+    // Touch: the long-press is timed by the reorder code (hold still and lift to get here).
+    if (catPress || catDrag || performance.now() - catPressEndedAt < 800) return
+    catMenuAt(e.clientX, e.clientY, id)
+  }
+
+  function catMenuAt(x: number, y: number, id: string) {
+    const i = app.categories.findIndex((c) => c.id === id)
     menu = {
-      x: e.clientX, y: e.clientY, title: app.categories.find((c) => c.id === id)?.name, items: [
+      x, y, title: app.categories[i]?.name, items: [
         { label: 'Rename', icon: 'edit', action: () => { renaming = id; renameValue = app.categories.find((c) => c.id === id)!.name } },
+        ...(i > 0 ? [{ label: 'Move up', icon: 'chevronUp', action: () => app.moveCategory(id, -1) }] : []),
+        ...(i < app.categories.length - 1 ? [{ label: 'Move down', icon: 'chevronDown', action: () => app.moveCategory(id, 1) }] : []),
         { label: 'Delete category', icon: 'trash', danger: true, action: async () => {
           if (await confirmDialog('Delete category', 'Delete this category? The documents stay in your library.', 'Delete', true)) {
             app.deleteCategory(id)
@@ -542,8 +686,8 @@
       <span>Categories</span>
       <button class="icon-btn small" title="New category" onclick={() => (newCat = '')}><Icon name="plus" size={15} /></button>
     </div>
-    <div class="section cats">
-      {#each app.categories as c (c.id)}
+    <div class="section cats" class:reordering={catDrag} bind:this={catsEl}>
+      {#each catList as c (c.id)}
         {#if renaming === c.id}
           <!-- svelte-ignore a11y_autofocus -->
           <input class="cat-input" bind:value={renameValue} autofocus
@@ -552,7 +696,10 @@
         {:else}
           <button class="nav-item" class:on={filter.kind === 'cat' && filter.id === c.id}
             class:drop={dragCatHover === c.id}
-            onclick={() => setFilter({ kind: 'cat', id: c.id })}
+            class:dragging={catDrag?.id === c.id} class:lifted={catLifted === c.id}
+            data-cat={c.id} title={isTouchUI ? undefined : 'Drag to reorder'}
+            onpointerdown={(e) => onCatPointerDown(e, c.id)}
+            onclick={() => onCatClick(c.id)}
             oncontextmenu={(e) => catMenu(e, c.id)}
             ondblclick={() => { renaming = c.id; renameValue = c.name }}
             ondragover={(e) => { e.preventDefault(); dragCatHover = c.id }}
@@ -568,7 +715,7 @@
           onkeydown={(e) => { if (e.key === 'Enter') commitNewCat(); if (e.key === 'Escape') newCat = null }}
           onblur={commitNewCat} />
       {:else if !app.categories.length}
-        <p class="hint">Group documents you want to focus on. {isTouchUI ? 'Long‑press a book to select it, then tap Categorize. Long‑press a category to rename it.' : 'Drag books here, or right‑click a book.'}</p>
+        <p class="hint">Group documents you want to focus on. {isTouchUI ? 'Long‑press a book to select it, then tap Categorize. Long‑press a category to rename it, or hold and drag it to change the order.' : 'Drag books here, or right‑click a book.'}</p>
       {/if}
     </div>
 
@@ -775,6 +922,14 @@
   .nav-item.on { background: var(--active); }
   .nav-item.on :global(svg) { color: var(--accent-ink); }
   .nav-item.drop { outline: 2px dashed var(--accent-ink); background: var(--accent-soft); }
+  .cats .nav-item { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .cats { position: relative; } /* offsetParent of the rows, for the drag slots */
+  .nav-item.lifted { background: var(--active); transform: scale(1.02); transition: transform 0.12s; }
+  .nav-item.dragging {
+    background: var(--surface); box-shadow: var(--shadow); outline: 1.5px solid var(--accent-ink);
+    position: relative; z-index: 1; cursor: grabbing;
+  }
+  .cats.reordering { cursor: grabbing; }
   .cat-input { margin: 2px 0; padding: 5px 9px; }
   .hint { font-size: 12px; color: var(--muted); padding: 4px 10px; margin: 0; line-height: 1.5; }
   .nav-foot { padding-top: 10px; display: flex; justify-content: center; align-items: center; gap: 6px; }

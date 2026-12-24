@@ -172,10 +172,9 @@ export async function restoreBackup(m: BackupManifest, files: PickedFile[]): Pro
   const byRel = new Map(files.filter((f) => f.relPath).map((f) => [f.relPath!.toLowerCase(), f]))
   // Categories: reuse same-named ones, create the rest in the backup's order.
   const catId = new Map<string, string>()
-  let t = Math.max(Date.now(), ...app.categories.map((c) => c.createdAt + 1))
   for (const name of m.categories ?? []) {
     if (!name?.trim() || catId.has(name.toLowerCase())) continue
-    const cat = app.categories.find((c) => c.name.toLowerCase() === name.trim().toLowerCase()) ?? (await app.addCategory(name, t++))
+    const cat = app.categories.find((c) => c.name.toLowerCase() === name.trim().toLowerCase()) ?? (await app.addCategory(name))
     catId.set(name.toLowerCase(), cat.id)
   }
   let restored = 0

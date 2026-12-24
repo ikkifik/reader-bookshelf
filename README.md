@@ -57,6 +57,7 @@ No account, no cloud. Books, highlights and drawings stay on your device, and yo
 - **Folders become categories.** Add a folder and each subfolder turns into a category: `01 First Principles/` becomes *First Principles*. Books sitting directly in the folder get a category named after it. This works on desktop, Android and in the browser.
 - **All documents is your inbox.** It lists only the books you haven't put in a category yet, so the shelf stays tidy. Searching from there still covers the whole library.
 - A book can live in several categories. Drag it onto one, right-click it, or long-press it on a touch screen.
+- **Your order, your way.** Drag categories up and down the sidebar to arrange them (on a touch screen, hold one for a moment, then drag).
 - **Back up, restore and reset.** The Library menu (the box icon at the bottom of the sidebar) saves your whole library as a plain folder, with **one folder per category** plus a small file that keeps your highlights, bookmarks, drawings, reading positions and covers. Restore by picking that folder, or start over with **Reset library**.
 - **Custom covers:** pick any image, use a page of the PDF, or keep the automatic cover.
 
