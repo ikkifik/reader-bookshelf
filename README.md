@@ -15,6 +15,7 @@ Warm colors for long reading sessions. Your books stay on your device.
 ![Tauri 2](https://img.shields.io/badge/Tauri-2-262420?style=flat-square&logo=tauri&logoColor=f2a93b)
 ![Svelte 5](https://img.shields.io/badge/Svelte-5-262420?style=flat-square&logo=svelte&logoColor=f2a93b)
 ![Installer size](https://img.shields.io/badge/Windows_installer-~4.5_MB-262420?style=flat-square)
+[![Version 0.10.1](https://img.shields.io/badge/version-0.10.1-f2a93b?style=flat-square&labelColor=262420)](CHANGELOG.md)
 
 **PDF** · **EPUB** · **MOBI** · **AZW3 / AZW** · **FB2 / FBZ** · **CBZ**
 
@@ -75,7 +76,8 @@ No account, no cloud. Books, highlights and drawings stay on your device, and yo
 
 ### 📱 Made for touch too
 - On phones and tablets, menus open as bottom sheets and the sidebars slide in as drawers.
-- **Long-press** to select books, and use the Android **Back** button to close whatever is open.
+- **Long-press** to select books, then **Categorize**, **Remove** or add them to **Now Reading** all at once.
+- **Pinch to zoom** in PDFs, and use the Android **Back** button to close whatever is open.
 - Follows your screen rotation, and keeps clear of the status bar, camera cutout and keyboard.
 
 ## Easy on the eyes
@@ -95,12 +97,16 @@ Ebook pages follow the theme you pick. PDFs keep their own colors, with an optio
 | Key | Action |
 | --- | --- |
 | `←` / `→`, `PgUp` / `PgDn` | Previous / next page |
+| `Space` | Next page (ebooks) |
+| `↑` / `↓` | Previous / next page (ebooks in page layout) |
 | `Ctrl/⌘ +`, `-`, `0` | Zoom (PDF) or font size (ebooks) |
 | `Ctrl/⌘ D` | Toggle bookmark |
 | `Ctrl/⌘ \` | Toggle sidebar |
 | `V` / `P` / `M` / `E` | Select / pen / highlighter / eraser (PDF) |
-| `Ctrl/⌘ Z`, `Ctrl/⌘ Shift Z` | Undo / redo annotations |
+| `Ctrl/⌘ Z`, `Ctrl/⌘ Shift Z` or `Ctrl/⌘ Y` | Undo / redo annotations |
 | `Esc` | Close a popup, leave drawing mode, or go back to the library |
+
+In the library, `Ctrl/⌘ A` selects every book in view, `Delete` removes the selected books, and `Esc` ends the selection.
 
 ## Build it yourself
 

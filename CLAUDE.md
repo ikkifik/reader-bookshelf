@@ -29,7 +29,7 @@ The many `class:`/`{@const}`/`use:` "deprecated" warnings from svelte-check are 
 
 ## Versioning & changelog (required)
 
-On **every** change: bump the version by semver according to the size of the change (patch = fixes and tweaks, minor = new features, major = breaking changes or overhauls), keep it identical in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, and add a dated entry to `CHANGELOG.md` (Keep a Changelog format).
+On **every** change: bump the version by semver according to the size of the change (patch = fixes and tweaks, minor = new features, major = breaking changes or overhauls), keep it identical in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and the version badge near the top of `README.md`, and add a dated entry to `CHANGELOG.md` (Keep a Changelog format).
 
 ## Architecture
 
@@ -51,7 +51,7 @@ Anything that touches files must go through `platform.ts`.
 
 **foliate-js** is installed from GitHub (`github:johnfactotum/foliate-js`). Local fixes to it live in `patches/` (patch-package, applied on `postinstall`). To change it, edit `node_modules/foliate-js`, then run `npx patch-package foliate-js --exclude '\.DS_Store|package\.json$'`. It is plain JS without types, so imports carry `// @ts-ignore`. Its own PDF adapter is stubbed out in `vite.config.ts` (`stub-foliate-pdf` plugin → `src/lib/foliate-pdf-stub.js`) because PDFs always go through `PdfView`. Don't route PDFs through foliate.
 
-**Import pipeline** (`src/lib/importer.ts`): deduplicates by path (or name plus size in the browser), extracts the title, author and page count, and stores a JPEG thumbnail of about 280px (the PDF's first page, or the foliate cover). Folder import tags each `PickedFile` with its first-level subfolder, or the picked folder's name for files directly in it (`folder`). After importing, `Library.svelte` offers to map those subfolders to categories through `groupByFolder`/`folderToCategoryName` in `src/lib/folders.ts`, which strips a leading sort number and matches books the same way the importer dedupes them. `app.addCategory` appends at the bottom of the sidebar.
+**Import pipeline** (`src/lib/importer.ts`): deduplicates by path (or name plus size in the browser), extracts the title, author and page count, and stores a JPEG thumbnail 360px wide (the PDF's first page, or the foliate cover). Folder import tags each `PickedFile` with its first-level subfolder, or the picked folder's name for files directly in it (`folder`). After importing, `Library.svelte` offers to map those subfolders to categories through `groupByFolder`/`folderToCategoryName` in `src/lib/folders.ts`, which strips a leading sort number and matches books the same way the importer dedupes them. `app.addCategory` appends at the bottom of the sidebar.
 
 **Now Reading** (`Book.nowReading`, the time it was added; optional, no index, no `DB_VERSION` bump): the focus shelf. `app.setNowReading(ids, on)` sets it. `Library.svelte` has the `{ kind: 'now' }` filter (sorted by `lastOpenedAt ?? nowReading`, newest first), opens on it when it has books, and asks before it grows past `NOW_READING_SOFT_LIMIT` (3, a nudge only). Backups carry it in `BackupBook.nowReading`.
 

@@ -2818,10 +2818,8 @@ dependencies = [
 
 [[package]]
 name = "shelf-reader"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
- "serde",
- "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

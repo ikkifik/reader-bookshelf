@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Shelf Reader",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "identifier": "app.shelfreader.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",

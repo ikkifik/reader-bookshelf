@@ -1,6 +1,6 @@
 [package]
 name = "shelf-reader"
-version = "0.10.0"
+version = "0.10.1"
 description = "A lightweight document & ebook reader"
 edition = "2021"
 
@@ -15,8 +15,6 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 
 # Android/iOS only: opens links in the system browser (desktop uses OS commands).
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]

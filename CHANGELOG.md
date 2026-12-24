@@ -7,9 +7,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **MINOR** (`0.x.0`): new features that are backwards compatible.
 - **PATCH** (`0.0.x`): bug fixes, small tweaks, styling and performance improvements.
 
-The version is kept in sync in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`.
+The version is kept in sync in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and the version badge in `README.md`.
 
 ## [Unreleased]
+
+## [0.10.1] - 2026-12-25
+
+### Changed
+- **README brought up to date:** a version badge, pinch-to-zoom and multi-book actions (Categorize, Remove, Now Reading) in the touch section, and the missing shortcuts: `Ctrl/⌘ Y` for redo, `Space` and `↑`/`↓` for ebook pages, and the library's `Ctrl/⌘ A`, `Delete` and `Esc`.
+
+### Removed
+- Housekeeping after a project-wide check: two unused icons, and the `serde`/`serde_json` entries in `Cargo.toml` that the app never used directly (Tauri still brings them in itself). Nothing changes for readers.
 
 ## [0.10.0] - 2026-12-24
 
